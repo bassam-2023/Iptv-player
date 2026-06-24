@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 _MIB = 1024 * 1024
 
-# Toggle OFF (default): deep cache, stutter-proof, ~20s behind live.
+# Toggle OFF: deep cache, stutter-proof, can sit ~20s behind live.
 DEEP_CACHE: dict[str, object] = {
     "cache": "yes",
     "demuxer-readahead-secs": 20,
@@ -32,7 +32,7 @@ DEEP_CACHE: dict[str, object] = {
     "demuxer-max-back-bytes": 64 * _MIB,
 }
 
-# Toggle ON: low latency, close to live, jitter-vulnerable.
+# Toggle ON (default): low latency, close to live, jitter-vulnerable.
 LOW_LATENCY: dict[str, object] = {
     "cache": "yes",
     "demuxer-readahead-secs": 3,

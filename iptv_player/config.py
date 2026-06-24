@@ -40,7 +40,7 @@ class XtreamConfig:
 
 @dataclass
 class PlayerPrefs:
-    low_latency: bool = False  # default OFF -> deep cache, smoothness first
+    low_latency: bool = True  # default ON -> close to live (small cache)
     volume: int = 100
     mute: bool = False
     # "auto" picks the best HW decoder per GPU (nvdec on NVIDIA, d3d11va on
@@ -184,7 +184,7 @@ def load_config(path: str | None = None) -> Config:
 
     p = data.get("player", {}) or {}
     cfg.player = PlayerPrefs(
-        low_latency=bool(p.get("low_latency", False)),
+        low_latency=bool(p.get("low_latency", True)),
         volume=_clamp_int(p.get("volume", 100), 0, 100, 100),
         mute=bool(p.get("mute", False)),
         hwdec=str(p.get("hwdec", "auto") or "auto"),

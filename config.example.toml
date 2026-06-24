@@ -11,7 +11,7 @@ username = "YOUR_USERNAME"
 password = "YOUR_PASSWORD"
 
 [player]
-low_latency = false        # default OFF = deep cache (smooth, ~20s behind live)
+low_latency = true         # default ON = low latency (close to live); false = deep cache (smoother)
 volume = 100               # 0-100
 mute = false
 hwdec = "auto"             # auto-picks per GPU; NVIDIA can use "nvdec"; never "auto-copy"
