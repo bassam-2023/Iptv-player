@@ -15,7 +15,7 @@ import sys
 
 import requests
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -28,7 +28,9 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +51,7 @@ from ..player.controller import PlayerController, build_mpv_options
 from ..player.gl_widget import MpvGlWidget
 from ..xtream import XtreamClient, XtreamError
 from ..xtream.models import Stream
+from .home_page import HomePage
 from .icons import category_icon, channel_icon, favorite_icon
 from .login import ProfileDialog
 from .update_dialog import UpdateDialog
@@ -133,10 +136,14 @@ class MainWindow(QMainWindow):
         self._update_dialog: UpdateDialog | None = None
 
         self._build_ui()
-        self._build_menu()
         self._wire_controller()
 
         self._load_categories()
+        # Resume the last channel straight away; show Home only when there's none.
+        if self._config.state.last_stream_id:
+            self._show_player()
+        else:
+            self._show_home()
         # Quietly check GitHub for a newer release a few seconds after launch.
         QTimer.singleShot(4000, lambda: self._check_for_updates(silent=True))
 
@@ -182,17 +189,105 @@ class MainWindow(QMainWindow):
         outer.setStretchFactor(1, 1)
         outer.setSizes([560, 900])
 
-        root = QWidget()
-        root.setObjectName("Root")
-        self._root_layout = QHBoxLayout(root)
+        content = QWidget()
+        content.setObjectName("Root")
+        self._root_layout = QHBoxLayout(content)
         self._root_layout.setContentsMargins(12, 12, 12, 12)
         self._root_layout.addWidget(outer)
-        self.setCentralWidget(root)
+
+        # Player page = slim header strip + the 3-column content.
+        self._header = self._build_player_header()
+        self._player_page = QWidget()
+        player_layout = QVBoxLayout(self._player_page)
+        player_layout.setContentsMargins(0, 0, 0, 0)
+        player_layout.setSpacing(0)
+        player_layout.addWidget(self._header)
+        player_layout.addWidget(content, 1)
+
+        # Home / start page.
+        self._home = HomePage(updater.current_version())
+        self._wire_home()
+
+        # Stack: Home (0) and Player (1).
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self._home)
+        self._stack.addWidget(self._player_page)
+        self.setCentralWidget(self._stack)
 
         # Status bar: message (left) + decoder indicator (right).
         self._status_decode = QLabel("decode: —")
         self.statusBar().addPermanentWidget(self._status_decode)
         self.statusBar().showMessage("Ready")
+
+        self._refresh_home()
+        self._update_title()
+
+    def _build_player_header(self) -> QWidget:
+        header = QWidget()
+        header.setObjectName("PlayerHeader")
+        row = QHBoxLayout(header)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(8)
+
+        btn_home = QPushButton("⌂  Home")
+        btn_home.clicked.connect(self._show_home)
+        self._header_profile = QLabel("")
+        self._header_profile.setObjectName("HeaderProfile")
+
+        btn_gear = QPushButton("⚙")
+        gear_menu = QMenu(self)
+        act_reload = gear_menu.addAction("Reload channel")
+        act_reload.triggered.connect(self.controller._reload_current)
+        self.act_hls = gear_menu.addAction("Use HLS (.m3u8) for current channel")
+        self.act_hls.setCheckable(True)
+        self.act_hls.setChecked(self._stream_format == "m3u8")
+        self.act_hls.toggled.connect(
+            lambda on: self._set_stream_format("m3u8" if on else "ts")
+        )
+        btn_gear.setMenu(gear_menu)
+
+        row.addWidget(btn_home)
+        row.addWidget(self._header_profile)
+        row.addStretch(1)
+        row.addWidget(btn_gear)
+        return header
+
+    def _wire_home(self) -> None:
+        h = self._home
+        h.profile_chosen.connect(self._on_home_profile_chosen)
+        h.add_profile_requested.connect(self._add_profile)
+        h.remove_profile_requested.connect(self._remove_current_profile)
+        h.continue_requested.connect(self._show_player)
+        h.format_changed.connect(self._set_stream_format)
+        h.check_updates_requested.connect(lambda: self._check_for_updates(silent=False))
+        h.account_requested.connect(self._show_account)
+        h.hotkeys_requested.connect(self._show_hotkeys)
+
+    def _refresh_home(self) -> None:
+        self._home.set_profiles(self._profiles, self._profile_name())
+        cur = self.controller.current_stream
+        self._home.set_continue(cur.name if cur else None)
+        self._home.set_format(self._stream_format)
+        if getattr(self, "_header_profile", None) is not None:
+            self._header_profile.setText(self._profile_name())
+
+    def _show_home(self) -> None:
+        if self._is_fullscreen:
+            self._set_fullscreen(False)
+        if self._is_pip:
+            self._set_pip(False)
+        self._refresh_home()
+        self._stack.setCurrentWidget(self._home)
+
+    def _show_player(self) -> None:
+        self._stack.setCurrentWidget(self._player_page)
+        self.video_container.setFocus()
+
+    def _on_home_profile_chosen(self, profile: Profile) -> None:
+        if self._active_profile is not None and profile.name == self._active_profile.name:
+            self._show_player()
+            return
+        self._switch_profile(profile, on_applied=self._show_player)
 
     def _glass_panel(self, title: str, widgets: list[QWidget]) -> QFrame:
         """Wrap a header + widgets in a rounded translucent 'glass' frame."""
@@ -209,44 +304,6 @@ class MainWindow(QMainWindow):
             layout.addWidget(widget, stretch)
         return frame
 
-    def _build_menu(self) -> None:
-        bar = self.menuBar()
-
-        m_player = bar.addMenu("&Player")
-        act_reload = QAction("Reload channel", self)
-        act_reload.triggered.connect(self.controller._reload_current)
-        m_player.addAction(act_reload)
-
-        self.act_hls = QAction("Use HLS (.m3u8) for current channel", self)
-        self.act_hls.setCheckable(True)
-        self.act_hls.setChecked(self._stream_format == "m3u8")
-        self.act_hls.toggled.connect(self._on_format_toggled)
-        m_player.addAction(self.act_hls)
-
-        m_player.addSeparator()
-        act_quit = QAction("Quit", self)
-        act_quit.setShortcut(QKeySequence.StandardKey.Quit)
-        act_quit.triggered.connect(self.close)
-        m_player.addAction(act_quit)
-
-        self.m_profiles = bar.addMenu("Pro&files")
-        self._rebuild_profiles_menu()
-
-        m_help = bar.addMenu("&Help")
-        act_update = QAction("Check for updates…", self)
-        act_update.triggered.connect(lambda: self._check_for_updates(silent=False))
-        m_help.addAction(act_update)
-        m_help.addSeparator()
-        act_acct = QAction("Account info…", self)
-        act_acct.triggered.connect(self._show_account)
-        m_help.addAction(act_acct)
-        act_keys = QAction("Hotkeys…", self)
-        act_keys.triggered.connect(self._show_hotkeys)
-        m_help.addAction(act_keys)
-        act_about = QAction(f"About (v{updater.current_version()})", self)
-        act_about.setEnabled(False)
-        m_help.addAction(act_about)
-
     # ------------------------------------------------------------------ #
     # Profiles (multiple IPTV accounts / playlists)
     # ------------------------------------------------------------------ #
@@ -258,35 +315,25 @@ class MainWindow(QMainWindow):
     def _update_title(self) -> None:
         name = self._profile_name()
         self.setWindowTitle(f"IPTV Player — {name}" if name else "IPTV Player")
+        if getattr(self, "_header_profile", None) is not None:
+            self._header_profile.setText(name)
 
-    def _rebuild_profiles_menu(self) -> None:
-        self.m_profiles.clear()
-        group = QActionGroup(self)
-        group.setExclusive(True)
-        active_name = self._profile_name()
-        for profile in self._profiles:
-            act = QAction(profile.name, self, checkable=True)
-            act.setChecked(profile.name == active_name)
-            act.triggered.connect(lambda _=False, p=profile: self._switch_profile(p))
-            group.addAction(act)
-            self.m_profiles.addAction(act)
-        self.m_profiles.addSeparator()
-        act_add = QAction("Add profile…", self)
-        act_add.triggered.connect(self._add_profile)
-        self.m_profiles.addAction(act_add)
-        act_rm = QAction("Remove current profile…", self)
-        act_rm.triggered.connect(self._remove_current_profile)
-        act_rm.setEnabled(len(self._profiles) > 1)
-        self.m_profiles.addAction(act_rm)
-
-    def _switch_profile(self, profile: Profile) -> None:
+    def _switch_profile(self, profile: Profile, on_applied=None) -> None:
         if self._active_profile is not None and profile.name == self._active_profile.name:
-            return  # already active (also fires when re-checking the radio)
+            if on_applied:
+                on_applied()
+            return
         self.statusBar().showMessage(f"Switching to {profile.name}…")
         client = XtreamClient(profile.host, profile.username, profile.password)
+
+        def _ok(info) -> None:
+            self._apply_profile(profile, client, info)
+            if on_applied:
+                on_applied()
+
         run_async(
             client.authenticate,
-            on_result=lambda info: self._apply_profile(profile, client, info),
+            on_result=_ok,
             on_error=lambda exc: self._on_switch_error(profile, exc),
         )
 
@@ -296,7 +343,7 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(
             self, "Switch failed", f"Couldn't sign in to '{profile.name}':\n{exc}"
         )
-        self._rebuild_profiles_menu()  # restore the checkmark on the active profile
+        self._refresh_home()  # restore the highlight on the active profile
 
     def _apply_profile(self, profile: Profile, client: XtreamClient, user_info) -> None:
         """Make ``profile`` active: swap client, reload favorites + categories."""
@@ -323,7 +370,7 @@ class MainWindow(QMainWindow):
         self._channel_generation += 1  # invalidate any in-flight stream fetches
         self.video_container.osd.set_channel_name("")
         self._update_title()
-        self._rebuild_profiles_menu()
+        self._refresh_home()
         self._load_categories()
         self.statusBar().showMessage(f"Switched to {profile.name}")
 
@@ -719,11 +766,19 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     # Format toggle / dialogs
     # ------------------------------------------------------------------ #
-    def _on_format_toggled(self, checked: bool) -> None:
-        self._stream_format = "m3u8" if checked else "ts"
-        self._config.player.stream_format = self._stream_format
+    def _set_stream_format(self, fmt: str) -> None:
+        fmt = "m3u8" if fmt == "m3u8" else "ts"
+        changed = fmt != self._stream_format
+        self._stream_format = fmt
+        self._config.player.stream_format = fmt
+        # Keep the two controls (gear menu + Home checkbox) in sync.
+        if getattr(self, "act_hls", None) is not None:
+            self.act_hls.blockSignals(True)
+            self.act_hls.setChecked(fmt == "m3u8")
+            self.act_hls.blockSignals(False)
+        self._home.set_format(fmt)
         current = self.controller.current_stream
-        if current is not None:
+        if changed and current is not None:
             self._play_stream(current)
 
     @staticmethod
@@ -785,8 +840,10 @@ class MainWindow(QMainWindow):
             return
         if on and self._is_pip:
             self._set_pip(False)
+        if on:
+            self._stack.setCurrentWidget(self._player_page)
         self._is_fullscreen = on
-        self.menuBar().setVisible(not on)
+        self._header.setVisible(not on)
         self.statusBar().setVisible(not on)
         self.left_panel.setVisible(not on)
         self.video_container.set_fullscreen(on)
@@ -808,6 +865,8 @@ class MainWindow(QMainWindow):
             return
         if on and self._is_fullscreen:
             self._set_fullscreen(False)
+        if on:
+            self._stack.setCurrentWidget(self._player_page)
         self._is_pip = on
         self._set_chrome_compact(on)
 
@@ -815,7 +874,7 @@ class MainWindow(QMainWindow):
             # Remember how to restore (incl. whether the app was maximized).
             self._pre_pip_maximized = self.isMaximized()
             self._pre_pip_geometry = self.normalGeometry()
-            self.menuBar().setVisible(False)
+            self._header.setVisible(False)
             self.statusBar().setVisible(False)
             self.left_panel.setVisible(False)
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -845,7 +904,7 @@ class MainWindow(QMainWindow):
             self.video_container.set_pip(False)
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint, False)
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
-            self.menuBar().setVisible(True)
+            self._header.setVisible(True)
             self.statusBar().setVisible(True)
             self.left_panel.setVisible(True)
             if self._pre_pip_maximized:

@@ -156,6 +156,57 @@ QProgressBar {{
 QProgressBar::chunk {{
     background-color: {ACCENT}; border-radius: 4px;
 }}
+
+/* Home / start page */
+#HomePage {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 {BG_TOP}, stop:1 {BG_BOTTOM});
+}}
+#HomeInner {{ background: transparent; }}
+#HomeTitle {{ font-size: 26px; font-weight: 800; color: {TEXT}; }}
+#HomeVersion {{ color: {TEXT_DIM}; font-size: 12px; }}
+#HomeSection {{
+    color: {TEXT_DIM}; font-size: 11px; font-weight: 700; letter-spacing: 2px;
+}}
+#HomeDivider {{ background: rgba(255,255,255,18); border: none; }}
+#HomeContinue {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2f8fd6, stop:1 #38e1ff);
+    color: #07131f; font-weight: 700; font-size: 15px;
+    border: 1px solid {ACCENT}; border-radius: 12px; padding: 14px 18px;
+}}
+#HomeContinue:hover {{ background: {ACCENT}; }}
+QPushButton#ProfileCard {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(38,47,64,180), stop:1 rgba(17,22,33,170));
+    color: {TEXT}; border: 1px solid rgba(255,255,255,22);
+    border-radius: 14px; font-size: 15px; font-weight: 600; padding: 10px;
+}}
+QPushButton#ProfileCard:hover {{
+    border-color: {ACCENT}; background: rgba(80,160,255,45);
+}}
+QPushButton#ProfileCard[active="true"] {{
+    border: 2px solid {ACCENT}; background: rgba(56,140,220,60); color: #9becff;
+}}
+QPushButton#AddCard {{
+    background: transparent; color: {TEXT_DIM};
+    border: 2px dashed rgba(255,255,255,30); border-radius: 14px;
+    font-size: 15px; font-weight: 600;
+}}
+QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {TEXT}; }}
+
+/* Player-page header strip */
+#PlayerHeader {{
+    background: rgba(13,19,30,170);
+    border-bottom: 1px solid rgba(255,255,255,14);
+}}
+#PlayerHeader QPushButton {{
+    background: rgba(255,255,255,16); border: 1px solid rgba(255,255,255,30);
+    border-radius: 8px; padding: 5px 12px; min-width: 0;
+}}
+#PlayerHeader QPushButton:hover {{
+    background: rgba(80,160,255,55); border-color: {ACCENT}; color: #ffffff;
+}}
+#HeaderProfile {{ color: {ACCENT}; font-weight: 700; }}
 """
 
 
