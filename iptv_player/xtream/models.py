@@ -1,0 +1,37 @@
+"""Generic, VOD-extensible content model.
+
+Every browsable item is a :class:`Stream`. Only ``kind="live"`` is produced in
+this version, but the shape reserves ``"vod"`` / ``"series"`` so a future VOD
+provider can implement the same interface without a rewrite.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Category:
+    """A content category (e.g. a live-TV group)."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Stream:
+    """A single playable item.
+
+    Attributes mirror the suggested data model in the build spec. ``id`` is the
+    Xtream ``stream_id``; the playable URL is built on demand from it (never
+    cached) because the panel re-resolves stream URLs per request.
+    """
+
+    id: int  # stream_id
+    name: str
+    category: str  # category_name (resolved) or raw category_id
+    icon: str | None = None  # stream_icon URL
+    epg_id: str | None = None  # epg_channel_id
+    kind: str = "live"  # "live" now; "vod" / "series" reserved
+    num: int | None = None  # provider-supplied channel number, for sorting
+    category_id: str | None = None  # raw category id this stream belongs to

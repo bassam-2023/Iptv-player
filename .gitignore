@@ -1,0 +1,36 @@
+# Credentials / local state — NEVER commit.
+iptv_player/config.toml
+config.toml
+*.toml.tmp
+iptv_player/favorites.json
+favorites.json
+*.json.tmp
+
+# Native libmpv runtime (ship/download separately).
+libmpv-2.dll
+mpv-2.dll
+mpv-1.dll
+libmpv*.dll
+/libmpv/
+iptv_player/libmpv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.mypy_cache/
+.pytest_cache/
+
+# Build artifacts
+build/work/
+dist/
+*.7z
+7zr.exe
+
+# Logs / editors
+*.log
+.vscode/
+.idea/

@@ -1,0 +1,22 @@
+# OPTIONAL reference only. You do NOT need to create this file — on first launch
+# the app shows a login screen and saves your settings to:
+#   Windows:  %APPDATA%\IPTVPlayer\config.toml
+# This file just documents the format. It is git-ignored and holds your Xtream
+# login + preferences. The host is the panel base only — do NOT include
+# /player_api.php.
+
+[xtream]
+host = "http://your-panel-host:port"
+username = "YOUR_USERNAME"
+password = "YOUR_PASSWORD"
+
+[player]
+low_latency = false        # default OFF = deep cache (smooth, ~20s behind live)
+volume = 100               # 0-100
+mute = false
+hwdec = "auto"             # auto-picks per GPU; NVIDIA can use "nvdec"; never "auto-copy"
+stream_format = "ts"       # "ts" (default) or "m3u8" (HLS fallback)
+
+[state]
+last_category_id = ""      # remembered automatically
+last_stream_id = 0         # remembered automatically

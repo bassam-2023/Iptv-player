@@ -1,0 +1,55 @@
+name: Build & Release
+
+# Push a tag like v1.1.0 -> builds the Windows installer and publishes a Release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version from tag
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp __version__ from tag
+        shell: bash
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          sed -i "s/__version__ = \".*\"/__version__ = \"$v\"/" iptv_player/__init__.py
+          grep __version__ iptv_player/__init__.py
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller
+
+      - name: Fetch libmpv
+        run: python build/fetch_libmpv.py
+
+      - name: Build app (PyInstaller)
+        run: pyinstaller --noconfirm --clean --workpath build/work --distpath dist build/iptv_player.spec
+
+      - name: Build installer (Inno Setup)
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" build/installer.iss
+        shell: pwsh
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "IPTV Player ${{ steps.ver.outputs.version }}"
+          generate_release_notes: true
+          files: dist/installer/IPTVPlayer-Setup-*.exe
