@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "config.toml"
 FAVORITES_FILENAME = "favorites.json"
+PROFILES_FILENAME = "profiles.json"
 APP_DATA_DIRNAME = "IPTVPlayer"
 
 
@@ -51,9 +52,23 @@ class PlayerPrefs:
 
 
 @dataclass
+class Profile:
+    """One saved IPTV account ("playlist") the user can switch between."""
+
+    name: str
+    host: str
+    username: str
+    password: str
+
+    def is_complete(self) -> bool:
+        return bool(self.host and self.username and self.password)
+
+
+@dataclass
 class AppState:
     last_category_id: str = ""
     last_stream_id: int = 0
+    active_profile: str = ""  # name of the currently selected profile
 
 
 @dataclass
@@ -129,8 +144,20 @@ def migrate_legacy_data() -> None:
                 log.warning("Could not migrate %s: %s", filename, exc)
 
 
-def load_favorites(path: str | None = None) -> list[dict]:
-    """Load the favorite-channel list (list of plain dicts). Missing -> []."""
+def profiles_path() -> str:
+    """Location of profiles.json in the per-user data dir."""
+    return os.path.join(user_data_dir(), PROFILES_FILENAME)
+
+
+def _host_label(host: str) -> str:
+    """A short, recognizable name derived from a host URL."""
+    return host.split("://")[-1].strip("/") or "Profile"
+
+
+# Favorites are stored per-profile, keyed by profile name, because stream ids
+# differ between providers:  { "<profile name>": [ {stream}, ... ], ... }
+def load_favorites(profile_name: str, path: str | None = None) -> list[dict]:
+    """Load a profile's favorites (list of plain dicts). Missing -> []."""
     path = path or favorites_path()
     if not os.path.exists(path):
         return []
@@ -140,19 +167,117 @@ def load_favorites(path: str | None = None) -> list[dict]:
     except (OSError, ValueError) as exc:
         log.error("Failed to read favorites %s: %s", path, exc)
         return []
-    return data if isinstance(data, list) else []
+    if isinstance(data, dict):
+        items = data.get(profile_name)
+        return items if isinstance(items, list) else []
+    return []  # legacy flat list -> migrated into a profile at bootstrap
 
 
-def save_favorites(items: list[dict], path: str | None = None) -> None:
-    """Atomically write the favorites list as JSON."""
+def save_favorites(profile_name: str, items: list[dict], path: str | None = None) -> None:
+    """Atomically write ``profile_name``'s favorites into the keyed JSON file."""
     path = path or favorites_path()
+    data: dict = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = {}
+    data[profile_name] = items
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log.error("Failed to save favorites %s: %s", path, exc)
+
+
+def load_profiles(path: str | None = None) -> list[Profile]:
+    """Load all saved IPTV profiles. Missing/invalid -> []."""
+    path = path or profiles_path()
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        log.error("Failed to read profiles %s: %s", path, exc)
+        return []
+    out: list[Profile] = []
+    if isinstance(data, list):
+        for d in data:
+            if isinstance(d, dict) and d.get("host"):
+                host = str(d.get("host", ""))
+                out.append(
+                    Profile(
+                        name=str(d.get("name") or _host_label(host)),
+                        host=host,
+                        username=str(d.get("username", "")),
+                        password=str(d.get("password", "")),
+                    )
+                )
+    return out
+
+
+def save_profiles(profiles: list[Profile], path: str | None = None) -> None:
+    """Atomically write the profile list as JSON."""
+    path = path or profiles_path()
+    items = [
+        {"name": p.name, "host": p.host, "username": p.username, "password": p.password}
+        for p in profiles
+    ]
     tmp = f"{path}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(items, fh, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
     except OSError as exc:
-        log.error("Failed to save favorites %s: %s", path, exc)
+        log.error("Failed to save profiles %s: %s", path, exc)
+
+
+def bootstrap_profiles(cfg: "Config") -> list[Profile]:
+    """Return the saved profiles, migrating the single legacy [xtream] account
+    (and any legacy flat favorites) into the first profile on first run."""
+    profiles = load_profiles()
+    if not profiles and cfg.xtream.host and cfg.xtream.username:
+        name = _host_label(cfg.xtream.host)
+        profiles = [
+            Profile(
+                name=name,
+                host=cfg.xtream.host,
+                username=cfg.xtream.username,
+                password=cfg.xtream.password,
+            )
+        ]
+        save_profiles(profiles)
+        if not cfg.state.active_profile:
+            cfg.state.active_profile = name
+        _migrate_legacy_favorites(name)
+    return profiles
+
+
+def get_active_profile(profiles: list[Profile], cfg: "Config") -> Profile | None:
+    """The profile matching cfg.state.active_profile, else the first, else None."""
+    for profile in profiles:
+        if profile.name == cfg.state.active_profile:
+            return profile
+    return profiles[0] if profiles else None
+
+
+def _migrate_legacy_favorites(profile_name: str, path: str | None = None) -> None:
+    path = path or favorites_path()
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if isinstance(data, list) and data:  # legacy flat list -> assign to this profile
+        save_favorites(profile_name, data, path)
 
 
 # --------------------------------------------------------------------------- #
@@ -195,6 +320,7 @@ def load_config(path: str | None = None) -> Config:
     cfg.state = AppState(
         last_category_id=str(s.get("last_category_id", "")),
         last_stream_id=_clamp_int(s.get("last_stream_id", 0), 0, 2**31, 0),
+        active_profile=str(s.get("active_profile", "")),
     )
     return cfg
 
@@ -240,6 +366,7 @@ def _render_toml(cfg: Config) -> str:
         f"stream_format = {_s(cfg.player.stream_format)}",
         "",
         "[state]",
+        f"active_profile = {_s(cfg.state.active_profile)}",
         f"last_category_id = {_s(cfg.state.last_category_id)}",
         f"last_stream_id = {int(cfg.state.last_stream_id)}",
         "",

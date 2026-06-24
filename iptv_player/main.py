@@ -171,43 +171,70 @@ _LIBMPV_HELP = (
 )
 
 
-def _ensure_login(app: QApplication, cfg, client_factory):
-    """Return (client, user_info) or None if the user cancelled.
+def _ensure_active_profile(app: QApplication, cfg):
+    """Pick (or create) the active profile, validate it, return (client, info).
 
-    Validates saved credentials on startup; on auth failure or missing creds,
-    shows the login dialog. Network errors are non-fatal (we warn and continue).
+    Migrates a single legacy account into a profile, prompts for a first profile
+    if none exist, and on a sign-in failure lets the user fix that profile.
+    Network errors are non-fatal (we warn and start anyway). Returns None if the
+    user cancels first-run setup.
     """
-    from .ui.login import LoginDialog
-    from .xtream import AuthError, XtreamError
+    from .config import (
+        XtreamConfig,
+        bootstrap_profiles,
+        get_active_profile,
+        save_config,
+        save_profiles,
+    )
+    from .ui.login import ProfileDialog
+    from .xtream import AuthError, XtreamClient, XtreamError
 
-    # No saved creds -> straight to login.
-    if not cfg.is_complete():
-        dlg = LoginDialog(cfg)
+    profiles = bootstrap_profiles(cfg)
+    active = get_active_profile(profiles, cfg)
+
+    user_info = None
+    if active is None:
+        dlg = ProfileDialog(title="Add your IPTV profile")
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
-        from .config import save_config
+        active = dlg.profile
+        profiles.append(active)
+        save_profiles(profiles)
+        user_info = dlg.user_info
 
-        save_config(cfg)
-        return client_factory(cfg), dlg.user_info
+    cfg.xtream = XtreamConfig(active.host, active.username, active.password)
+    cfg.state.active_profile = active.name
+    save_config(cfg)
 
-    # Saved creds -> validate them.
-    client = client_factory(cfg)
+    client = XtreamClient(active.host, active.username, active.password)
+    if user_info is not None:
+        return client, user_info  # already validated in the dialog
+
     QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
     try:
-        info = client.authenticate()
-        return client, info
+        return client, client.authenticate()
     except AuthError as exc:
         QApplication.restoreOverrideCursor()
-        QMessageBox.warning(None, "Login required", str(exc))
-        dlg = LoginDialog(cfg)
+        QMessageBox.warning(None, "Profile sign-in failed", str(exc))
+        dlg = ProfileDialog(profile=active, title="Fix profile")
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
-        from .config import save_config
-
+        fixed = dlg.profile
+        for i, p in enumerate(profiles):
+            if p.name == active.name and p.host == active.host:
+                profiles[i] = fixed
+                break
+        else:
+            profiles.append(fixed)
+        save_profiles(profiles)
+        cfg.xtream = XtreamConfig(fixed.host, fixed.username, fixed.password)
+        cfg.state.active_profile = fixed.name
         save_config(cfg)
-        return client_factory(cfg), dlg.user_info
+        return (
+            XtreamClient(fixed.host, fixed.username, fixed.password),
+            dlg.user_info,
+        )
     except XtreamError as exc:
-        # Server unreachable: let the app start and surface errors during browse.
         log.warning("Startup auth could not reach server: %s", exc)
         return client, None
     finally:
@@ -266,16 +293,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     from .config import load_config
-    from .xtream import XtreamClient
 
     cfg = load_config()
 
-    def client_factory(config):
-        return XtreamClient(
-            config.xtream.host, config.xtream.username, config.xtream.password
-        )
-
-    result = _ensure_login(app, cfg, client_factory)
+    result = _ensure_active_profile(app, cfg)
     if result is None:
         return 0
     client, user_info = result

@@ -1,4 +1,8 @@
-"""Login / config dialog: host, username, password — validated against auth."""
+"""Profile dialog: name + host/username/password, validated against auth.
+
+Used both for first-run login and for adding/editing a saved profile. On
+success, ``self.profile`` (a :class:`Profile`) and ``self.user_info`` are set.
+"""
 
 from __future__ import annotations
 
@@ -17,36 +21,40 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import Config
+from ..config import Profile
 from ..xtream import AuthError, XtreamClient, XtreamError
 from .workers import run_async
 
 log = logging.getLogger(__name__)
 
 
-class LoginDialog(QDialog):
-    """Collects credentials and validates them before accepting.
+class ProfileDialog(QDialog):
+    """Collects + validates an IPTV profile before accepting."""
 
-    On success the (mutated) :class:`Config` is available as ``self.config``;
-    the caller is responsible for persisting it.
-    """
-
-    def __init__(self, config: Config, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        profile: Profile | None = None,
+        title: str = "Add IPTV profile",
+    ) -> None:
         super().__init__(parent)
-        self.config = config
-        self.user_info: dict | None = None  # populated on successful validation
+        self.profile: Profile | None = None
+        self.user_info: dict | None = None
 
-        self.setWindowTitle("IPTV Player — Login")
+        self.setWindowTitle(title)
         self.setModal(True)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(440)
 
-        self.ed_host = QLineEdit(config.xtream.host, self)
+        self.ed_name = QLineEdit(profile.name if profile else "", self)
+        self.ed_name.setPlaceholderText("A name for this playlist (e.g. Home)")
+        self.ed_host = QLineEdit(profile.host if profile else "", self)
         self.ed_host.setPlaceholderText("http://host:port")
-        self.ed_user = QLineEdit(config.xtream.username, self)
-        self.ed_pass = QLineEdit(config.xtream.password, self)
+        self.ed_user = QLineEdit(profile.username if profile else "", self)
+        self.ed_pass = QLineEdit(profile.password if profile else "", self)
         self.ed_pass.setEchoMode(QLineEdit.EchoMode.Password)
 
         form = QFormLayout()
+        form.addRow("Name", self.ed_name)
         form.addRow("Host", self.ed_host)
         form.addRow("Username", self.ed_user)
         form.addRow("Password", self.ed_pass)
@@ -76,37 +84,50 @@ class LoginDialog(QDialog):
 
     # ------------------------------------------------------------------ #
     def _set_busy(self, busy: bool, message: str = "") -> None:
-        self.btn_ok.setEnabled(not busy)
-        self.btn_cancel.setEnabled(not busy)
-        self.ed_host.setEnabled(not busy)
-        self.ed_user.setEnabled(not busy)
-        self.ed_pass.setEnabled(not busy)
+        for widget in (
+            self.btn_ok,
+            self.btn_cancel,
+            self.ed_name,
+            self.ed_host,
+            self.ed_user,
+            self.ed_pass,
+        ):
+            widget.setEnabled(not busy)
         self.lbl_status.setText(message)
 
     def _on_validate(self) -> None:
+        name = self.ed_name.text().strip()
         host = self.ed_host.text().strip()
         user = self.ed_user.text().strip()
         pwd = self.ed_pass.text()
         if not (host and user and pwd):
             self.lbl_status.setText("Please fill in host, username and password.")
             return
+        if not name:
+            name = host.split("://")[-1].strip("/")  # default the name from host
 
         self._set_busy(True, "Validating…")
         client = XtreamClient(host, user, pwd)
-
         run_async(
             client.authenticate,
-            on_result=lambda info: self._on_auth_ok(host, user, pwd, info),
+            on_result=lambda info: self._on_auth_ok(name, host, user, pwd, info),
             on_error=self._on_auth_err,
         )
 
-    def _on_auth_ok(self, host: str, user: str, pwd: str, info: dict) -> None:
+    def _on_auth_ok(self, name: str, host: str, user: str, pwd: str, info: dict) -> None:
         self.user_info = info
-        self.config.xtream.host = XtreamClient._normalize_host(host)
-        self.config.xtream.username = user
-        self.config.xtream.password = pwd
-        exp = info.get("exp_date")
-        log.info("Login validated (status=%s, exp_date=%s).", info.get("status"), exp)
+        self.profile = Profile(
+            name=name,
+            host=XtreamClient._normalize_host(host),
+            username=user,
+            password=pwd,
+        )
+        log.info(
+            "Profile %r validated (status=%s, exp_date=%s).",
+            name,
+            info.get("status"),
+            info.get("exp_date"),
+        )
         self._set_busy(False)
         self.accept()
 

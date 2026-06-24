@@ -9,14 +9,16 @@ persistence of the last-watched channel + player prefs.
 
 from __future__ import annotations
 
+import datetime
 import logging
 import sys
 
 import requests
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,12 +34,23 @@ from PySide6.QtWidgets import (
 )
 
 from .. import updater
-from ..config import Config, load_favorites, save_config, save_favorites
+from ..config import (
+    Config,
+    Profile,
+    XtreamConfig,
+    get_active_profile,
+    load_favorites,
+    load_profiles,
+    save_config,
+    save_favorites,
+    save_profiles,
+)
 from ..player.controller import PlayerController, build_mpv_options
 from ..player.gl_widget import MpvGlWidget
 from ..xtream import XtreamClient, XtreamError
 from ..xtream.models import Stream
 from .icons import category_icon, channel_icon, favorite_icon
+from .login import ProfileDialog
 from .update_dialog import UpdateDialog
 from .video_container import VideoContainer
 from .workers import run_async
@@ -88,9 +101,13 @@ class MainWindow(QMainWindow):
         self._chan_icon = channel_icon()
         self._fav_icon = favorite_icon()
 
-        # Favorites (persisted as a JSON sidecar; kept as Stream objects + id set).
+        # Profiles (saved IPTV accounts). main() guarantees one active profile.
+        self._profiles: list[Profile] = load_profiles()
+        self._active_profile = get_active_profile(self._profiles, config)
+
+        # Favorites are per-profile (stream ids differ between providers).
         self._favorites: list[Stream] = [
-            self._dict_to_stream(d) for d in load_favorites()
+            self._dict_to_stream(d) for d in load_favorites(self._profile_name())
         ]
         self._fav_ids: set[int] = {s.id for s in self._favorites}
 
@@ -98,8 +115,8 @@ class MainWindow(QMainWindow):
         self._pending_restore_cat = config.state.last_category_id or None
         self._pending_restore_stream = config.state.last_stream_id or None
 
-        self.setWindowTitle("IPTV Player")
         self.resize(1280, 760)
+        self._update_title()
 
         # --- player core ------------------------------------------------ #
         options = build_mpv_options(config.player, log_handler=mpv_log_handler)
@@ -212,6 +229,9 @@ class MainWindow(QMainWindow):
         act_quit.triggered.connect(self.close)
         m_player.addAction(act_quit)
 
+        self.m_profiles = bar.addMenu("Pro&files")
+        self._rebuild_profiles_menu()
+
         m_help = bar.addMenu("&Help")
         act_update = QAction("Check for updates…", self)
         act_update.triggered.connect(lambda: self._check_for_updates(silent=False))
@@ -226,6 +246,136 @@ class MainWindow(QMainWindow):
         act_about = QAction(f"About (v{updater.current_version()})", self)
         act_about.setEnabled(False)
         m_help.addAction(act_about)
+
+    # ------------------------------------------------------------------ #
+    # Profiles (multiple IPTV accounts / playlists)
+    # ------------------------------------------------------------------ #
+    def _profile_name(self) -> str:
+        if self._active_profile is not None:
+            return self._active_profile.name
+        return self._config.state.active_profile or ""
+
+    def _update_title(self) -> None:
+        name = self._profile_name()
+        self.setWindowTitle(f"IPTV Player — {name}" if name else "IPTV Player")
+
+    def _rebuild_profiles_menu(self) -> None:
+        self.m_profiles.clear()
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        active_name = self._profile_name()
+        for profile in self._profiles:
+            act = QAction(profile.name, self, checkable=True)
+            act.setChecked(profile.name == active_name)
+            act.triggered.connect(lambda _=False, p=profile: self._switch_profile(p))
+            group.addAction(act)
+            self.m_profiles.addAction(act)
+        self.m_profiles.addSeparator()
+        act_add = QAction("Add profile…", self)
+        act_add.triggered.connect(self._add_profile)
+        self.m_profiles.addAction(act_add)
+        act_rm = QAction("Remove current profile…", self)
+        act_rm.triggered.connect(self._remove_current_profile)
+        act_rm.setEnabled(len(self._profiles) > 1)
+        self.m_profiles.addAction(act_rm)
+
+    def _switch_profile(self, profile: Profile) -> None:
+        if self._active_profile is not None and profile.name == self._active_profile.name:
+            return  # already active (also fires when re-checking the radio)
+        self.statusBar().showMessage(f"Switching to {profile.name}…")
+        client = XtreamClient(profile.host, profile.username, profile.password)
+        run_async(
+            client.authenticate,
+            on_result=lambda info: self._apply_profile(profile, client, info),
+            on_error=lambda exc: self._on_switch_error(profile, exc),
+        )
+
+    def _on_switch_error(self, profile: Profile, exc: Exception) -> None:
+        log.warning("Profile switch to %r failed: %s", profile.name, exc)
+        self.statusBar().showMessage(f"Couldn't switch to {profile.name}")
+        QMessageBox.warning(
+            self, "Switch failed", f"Couldn't sign in to '{profile.name}':\n{exc}"
+        )
+        self._rebuild_profiles_menu()  # restore the checkmark on the active profile
+
+    def _apply_profile(self, profile: Profile, client: XtreamClient, user_info) -> None:
+        """Make ``profile`` active: swap client, reload favorites + categories."""
+        try:
+            self.controller.stop()  # stop the previous account's stream
+        except Exception:  # pragma: no cover
+            pass
+        self._active_profile = profile
+        self._client = client
+        self._user_info = user_info or {}
+        self._config.xtream = XtreamConfig(profile.host, profile.username, profile.password)
+        self._config.state.active_profile = profile.name
+        self._config.state.last_category_id = ""
+        self._config.state.last_stream_id = 0
+        save_config(self._config)
+
+        self._favorites = [self._dict_to_stream(d) for d in load_favorites(profile.name)]
+        self._fav_ids = {s.id for s in self._favorites}
+        self._pending_restore_cat = None
+        self._pending_restore_stream = None
+
+        self._channels = []
+        self.list_chan.clear()
+        self._channel_generation += 1  # invalidate any in-flight stream fetches
+        self.video_container.osd.set_channel_name("")
+        self._update_title()
+        self._rebuild_profiles_menu()
+        self._load_categories()
+        self.statusBar().showMessage(f"Switched to {profile.name}")
+
+    def _add_profile(self) -> None:
+        dlg = ProfileDialog(self, title="Add IPTV profile")
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new = dlg.profile
+        existing = {p.name for p in self._profiles}
+        if new.name in existing:
+            i = 2
+            while f"{new.name} ({i})" in existing:
+                i += 1
+            new.name = f"{new.name} ({i})"
+        self._profiles.append(new)
+        save_profiles(self._profiles)
+        client = XtreamClient(new.host, new.username, new.password)
+        self._apply_profile(new, client, dlg.user_info)  # already validated
+
+    def _remove_current_profile(self) -> None:
+        if len(self._profiles) <= 1 or self._active_profile is None:
+            return
+        cur = self._active_profile
+        if (
+            QMessageBox.question(
+                self,
+                "Remove profile",
+                f"Remove profile '{cur.name}'?\nIts favorites will also be removed.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        nxt = next(
+            p for p in self._profiles if not (p.name == cur.name and p.host == cur.host)
+        )
+        client = XtreamClient(nxt.host, nxt.username, nxt.password)
+
+        def _on_ok(info) -> None:
+            self._profiles = [
+                p for p in self._profiles if not (p.name == cur.name and p.host == cur.host)
+            ]
+            save_profiles(self._profiles)
+            save_favorites(cur.name, [])  # drop the removed profile's favorites
+            self._apply_profile(nxt, client, info)
+            self.statusBar().showMessage(f"Removed '{cur.name}', now on '{nxt.name}'")
+
+        # Validate the target BEFORE removing, so a failure leaves us untouched.
+        run_async(
+            client.authenticate,
+            on_result=_on_ok,
+            on_error=lambda exc: self._on_switch_error(nxt, exc),
+        )
 
     def _wire_controller(self) -> None:
         self.controller.state_changed.connect(self.statusBar().showMessage)
@@ -407,7 +557,9 @@ class MainWindow(QMainWindow):
         else:
             self._fav_ids.add(stream.id)
             self._favorites.append(stream)
-        save_favorites([self._stream_to_dict(s) for s in self._favorites])
+        save_favorites(
+            self._profile_name(), [self._stream_to_dict(s) for s in self._favorites]
+        )
         self._update_fav_category_label()
         # Refresh if the Favorites view is currently showing.
         current = self.list_cat.currentItem()
@@ -574,14 +726,29 @@ class MainWindow(QMainWindow):
         if current is not None:
             self._play_stream(current)
 
+    @staticmethod
+    def _format_expiry(exp) -> str:
+        """Xtream exp_date is a Unix timestamp (or null for unlimited)."""
+        if exp in (None, "", "null", "0", 0):
+            return "Never (unlimited)"
+        try:
+            return datetime.datetime.fromtimestamp(int(exp)).strftime("%d %b %Y, %H:%M")
+        except (TypeError, ValueError, OSError, OverflowError):
+            return str(exp)
+
     def _show_account(self) -> None:
         info = self._user_info
         if not info:
-            QMessageBox.information(self, "Account", "No account info available.")
+            QMessageBox.information(
+                self,
+                "Account info",
+                f"Profile: {self._profile_name() or '—'}\n\nNo account info available yet.",
+            )
             return
         lines = [
+            f"Profile: {self._profile_name() or '—'}",
             f"Status: {info.get('status', '?')}",
-            f"Expires: {info.get('exp_date', '?')}",
+            f"Expires: {self._format_expiry(info.get('exp_date'))}",
             f"Trial: {info.get('is_trial', '?')}",
             f"Active connections: {info.get('active_cons', '?')}",
             f"Max connections: {info.get('max_connections', '?')}",

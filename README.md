@@ -17,6 +17,8 @@ Everything you need is built in — nothing else to install.
 
 - Pick a **category** on the left, then click a **channel** to watch.
 - **Right-click** a channel to add it to **★ Favorites**.
+- **Multiple playlists:** add and switch between IPTV accounts from the
+  **Profiles** menu. Each profile keeps its own favorites.
 - The app updates itself — when a new version is out you'll get a prompt; just click
   **Update now**.
 

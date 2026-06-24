@@ -17,6 +17,9 @@ mute = false
 hwdec = "auto"             # auto-picks per GPU; NVIDIA can use "nvdec"; never "auto-copy"
 stream_format = "ts"       # "ts" (default) or "m3u8" (HLS fallback)
 
+# Saved accounts ("profiles") live in profiles.json next to this file; the
+# [xtream] block above mirrors whichever profile is currently active.
 [state]
+active_profile = ""        # name of the active profile (remembered automatically)
 last_category_id = ""      # remembered automatically
 last_stream_id = 0         # remembered automatically
