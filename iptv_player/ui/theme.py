@@ -101,6 +101,61 @@ QToolTip {{
     background: #0e1726; color: {TEXT};
     border: 1px solid {ACCENT_BLUE}; border-radius: 6px; padding: 5px 8px;
 }}
+
+/* Dialogs + message boxes (Account info, Check for updates, Login, …) */
+QMessageBox, QDialog {{ background-color: {BG_BOTTOM}; }}
+QMessageBox QLabel, QDialog QLabel {{ color: {TEXT}; background: transparent; }}
+
+/* Buttons used by dialogs / message boxes (the OSD has its own scoped style) */
+QPushButton {{
+    color: {TEXT};
+    background-color: rgba(255,255,255,20);
+    border: 1px solid rgba(255,255,255,40);
+    border-radius: 8px;
+    padding: 7px 18px;
+    min-width: 84px;
+}}
+QPushButton:hover {{
+    background-color: rgba(80,160,255,60);
+    border-color: {ACCENT};
+    color: #ffffff;
+}}
+QPushButton:pressed {{ background-color: rgba(80,160,255,100); }}
+QPushButton:default {{
+    background-color: {ACCENT_BLUE};
+    border: 1px solid {ACCENT};
+    color: #07131f;
+    font-weight: 700;
+}}
+QPushButton:default:hover {{ background-color: {ACCENT}; color: #07131f; }}
+QPushButton:disabled {{
+    color: #5d6b82;
+    background-color: rgba(255,255,255,8);
+    border-color: rgba(255,255,255,16);
+}}
+
+/* Text inputs + read-only text areas (login fields, release notes) */
+QLineEdit {{
+    background-color: rgba(11,15,23,175);
+    border: 1px solid rgba(255,255,255,30);
+    border-radius: 8px; padding: 6px 9px;
+    color: {TEXT}; selection-background-color: {ACCENT_BLUE};
+}}
+QLineEdit:focus {{ border-color: {ACCENT}; }}
+QTextEdit, QPlainTextEdit {{
+    background-color: rgba(11,15,23,165);
+    border: 1px solid rgba(255,255,255,22);
+    border-radius: 8px; color: {TEXT};
+    selection-background-color: {ACCENT_BLUE};
+}}
+QProgressBar {{
+    background-color: rgba(255,255,255,14);
+    border: none; border-radius: 4px; height: 8px; text-align: center;
+    color: {TEXT};
+}}
+QProgressBar::chunk {{
+    background-color: {ACCENT}; border-radius: 4px;
+}}
 """
 
 
