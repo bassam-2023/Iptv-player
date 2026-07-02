@@ -26,7 +26,9 @@ log = logging.getLogger(__name__)
 CONFIG_FILENAME = "config.toml"
 FAVORITES_FILENAME = "favorites.json"
 PROFILES_FILENAME = "profiles.json"
+RECENT_FILENAME = "recent.json"
 APP_DATA_DIRNAME = "IPTVPlayer"
+RECENT_LIMIT = 12  # how many recently-watched channels to keep per profile
 
 
 # --------------------------------------------------------------------------- #
@@ -149,6 +151,11 @@ def profiles_path() -> str:
     return os.path.join(user_data_dir(), PROFILES_FILENAME)
 
 
+def recent_path() -> str:
+    """Location of recent.json (recently-watched history) in the data dir."""
+    return os.path.join(user_data_dir(), RECENT_FILENAME)
+
+
 def _host_label(host: str) -> str:
     """A short, recognizable name derived from a host URL."""
     return host.split("://")[-1].strip("/") or "Profile"
@@ -193,6 +200,72 @@ def save_favorites(profile_name: str, items: list[dict], path: str | None = None
         os.replace(tmp, path)
     except OSError as exc:
         log.error("Failed to save favorites %s: %s", path, exc)
+
+
+# Recently-watched is stored per-profile (keyed by profile name) just like
+# favorites, most-recent-first:  { "<profile name>": [ {stream}, ... ], ... }
+def load_recent(profile_name: str, path: str | None = None) -> list[dict]:
+    """Load a profile's recently-watched channels (list of dicts). Missing -> []."""
+    path = path or recent_path()
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        log.error("Failed to read recent %s: %s", path, exc)
+        return []
+    if isinstance(data, dict):
+        items = data.get(profile_name)
+        return items if isinstance(items, list) else []
+    return []
+
+
+def save_recent(profile_name: str, items: list[dict], path: str | None = None) -> None:
+    """Atomically write ``profile_name``'s recently-watched into the keyed file."""
+    path = path or recent_path()
+    data: dict = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = {}
+    data[profile_name] = items[:RECENT_LIMIT]
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log.error("Failed to save recent %s: %s", path, exc)
+
+
+def rename_profile_data(old_name: str, new_name: str) -> None:
+    """Move a profile's per-name data (favorites + recently-watched) when its
+    nickname changes, so a renamed playlist keeps its stars and history."""
+    if old_name == new_name:
+        return
+    for path in (favorites_path(), recent_path()):
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not (isinstance(data, dict) and old_name in data):
+            continue
+        data[new_name] = data.pop(old_name)
+        tmp = f"{path}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
+        except OSError as exc:
+            log.error("Failed to rename profile data in %s: %s", path, exc)
 
 
 def load_profiles(path: str | None = None) -> list[Profile]:

@@ -35,3 +35,59 @@ class Stream:
     kind: str = "live"  # "live" now; "vod" / "series" reserved
     num: int | None = None  # provider-supplied channel number, for sorting
     category_id: str | None = None  # raw category id this stream belongs to
+
+
+@dataclass(frozen=True, slots=True)
+class Movie:
+    """A VOD movie (Xtream ``get_vod_streams`` item)."""
+
+    id: int  # vod stream_id
+    name: str
+    category: str
+    icon: str | None = None  # poster / stream_icon
+    category_id: str | None = None
+    rating: float | None = None  # 0–10
+    year: str | None = None
+    added: int | None = None  # unix ts
+    container: str | None = None  # container_extension, for the playable URL
+    kind: str = "vod"
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    """A series shell (Xtream ``get_series`` item); episodes load on demand."""
+
+    id: int  # series_id
+    name: str
+    category: str
+    icon: str | None = None  # cover
+    category_id: str | None = None
+    rating: float | None = None  # 0–10
+    year: str | None = None
+    plot: str | None = None
+    genre: str | None = None
+    kind: str = "series"
+
+
+@dataclass(frozen=True, slots=True)
+class Episode:
+    """One episode within a series (from ``get_series_info``)."""
+
+    id: int  # episode id, used to build the playable URL
+    title: str
+    season: int
+    episode: int
+    container: str | None = None
+    duration: str | None = None
+    plot: str | None = None
+    icon: str | None = None  # thumbnail / movie_image
+
+
+@dataclass(frozen=True, slots=True)
+class Programme:
+    """One EPG programme on a channel timeline."""
+
+    title: str
+    start: int  # unix ts
+    end: int  # unix ts
+    description: str = ""

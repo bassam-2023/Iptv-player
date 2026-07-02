@@ -24,61 +24,36 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QLinearGradient, QPainter
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from . import theme
+from .icons import nav_icon, osd_icon, placeholder_pixmap
+from .textfmt import clean_name
+
 log = logging.getLogger(__name__)
 
 _OSD_HIDE_MS = 3000
 _STATS_INTERVAL_MS = 1000
-
-_GLOW = (0x38, 0xE1, 0xFF)  # neon cyan
-
-_OSD_STYLE = """
-QWidget#OsdBar {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(14,20,30,140), stop:1 rgba(9,13,20,222));
-    border-top: 1px solid rgba(120,200,255,45);
-}
-QLabel { color: #d9e2f0; background: transparent; }
-QLabel#DelayLabel { color: #7fd8ff; }
-QPushButton {
-    color: #e6eef9;
-    background: rgba(255,255,255,16);
-    border: 1px solid rgba(255,255,255,32);
-    border-radius: 9px;
-    padding: 6px 12px;
-    min-width: 34px;
-}
-QPushButton:hover {
-    background: rgba(80,180,255,55);
-    border-color: rgba(120,210,255,150);
-    color: #ffffff;
-}
-QPushButton:checked {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2f8fd6, stop:1 #38e1ff);
-    border-color: #7fe6ff;
-    color: #06121a;
-}
-QSlider::groove:horizontal {
-    height: 4px; background: rgba(255,255,255,55); border-radius: 2px;
-}
-QSlider::handle:horizontal {
-    width: 12px; margin: -5px 0; border-radius: 6px; background: #eaf6ff;
-}
-QSlider::sub-page:horizontal {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4d8cff, stop:1 #38e1ff);
-    border-radius: 2px;
-}
-"""
 
 
 class BufferBar(QWidget):
@@ -103,14 +78,30 @@ class BufferBar(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillRect(self.rect(), QColor(255, 255, 255, 20))
+        p.fillRect(self.rect(), QColor(255, 255, 255, 31))
         width = int(self.width() * self._frac)
         if width > 0:
             grad = QLinearGradient(0, 0, max(1, self.width()), 0)
-            grad.setColorAt(0.0, QColor(0x4D, 0x8C, 0xFF))
-            grad.setColorAt(1.0, QColor(*_GLOW))
+            grad.setColorAt(0.0, QColor(theme.ACCENT_DEEP))
+            grad.setColorAt(1.0, QColor(theme.ACCENT_HI))
             p.fillRect(0, 0, width, self.height(), QBrush(grad))
         p.end()
+
+
+def _dot_icon(color: str, diameter: int = 7, canvas: int = 13) -> QIcon:
+    """A small static filled-circle icon (Low Latency pill status dot). Plain
+    geometry, not a Phosphor glyph, so — like the resize-grip's painted tick
+    marks and theme.LiveDot — it's drawn inline rather than added to icons.py."""
+    pm = QPixmap(canvas, canvas)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    off = (canvas - diameter) // 2
+    p.drawEllipse(off, off, diameter, diameter)
+    p.end()
+    return QIcon(pm)
 
 
 class OsdBar(QWidget):
@@ -124,50 +115,112 @@ class OsdBar(QWidget):
         self.setObjectName("OsdBar")
         self._controller = controller
         self._channel_name = ""
-        self.setStyleSheet(_OSD_STYLE)
+        self.setStyleSheet(theme.OSD_STYLE)
+        # Matches the design's `0 16px 40px rgba(0,0,0,.5)` box-shadow exactly.
+        theme.add_shadow(self, blur=40, y=16, alpha=128)
 
-        self.btn_pause = QPushButton("⏸", self)
+        # Primary (play/pause) vs. secondary (pip/fullscreen) icon sizes —
+        # matches the design's ctlBtn(ic, big): big=18px, secondary=15px. The
+        # volume glyph is a bare (unboxed) icon in the design, drawn at its
+        # own 17px size rather than a ctlBtn secondary size.
+        self._osd_icon_size = QSize(18, 18)
+        self._osd_icon_size_sm = QSize(15, 15)
+        self._osd_icon_size_vol = QSize(17, 17)
+        self._compact = False
+
+        self.btn_pause = QPushButton(self)
+        self.btn_pause.setObjectName("OsdPrimary")
+        self.btn_pause.setIcon(osd_icon("pause"))
+        self.btn_pause.setIconSize(self._osd_icon_size)
+        self.btn_pause.setFixedSize(44, 44)
         self.btn_pause.setToolTip("Play/Pause (Space)")
-        self.btn_mute = QPushButton("🔊", self)
+        # Skip-back / skip-forward (design's ctlBtn pair) are deliberately not
+        # added here — live TV has no seekable timeline (see BufferBar's
+        # docstring) and there's no "restart current programme" or "jump to
+        # live" hook on PlayerController to wire them to; see deferred notes.
+        # A bare filled speaker glyph in the design (no button chrome), 17px —
+        # kept as a real (flat-styled) QPushButton so the existing mute-toggle
+        # click behaviour is unchanged; see #OsdVolumeBtn in OSD_STYLE.
+        self.btn_mute = QPushButton(self)
+        self.btn_mute.setObjectName("OsdVolumeBtn")
+        self.btn_mute.setIcon(osd_icon("volume"))
+        self.btn_mute.setIconSize(self._osd_icon_size_vol)
+        self.btn_mute.setFixedSize(22, 22)
         self.btn_mute.setToolTip("Mute (M)")
 
         self.slider_vol = QSlider(Qt.Orientation.Horizontal, self)
         self.slider_vol.setRange(0, 100)
-        self.slider_vol.setFixedWidth(120)
+        self.slider_vol.setFixedWidth(92)
         self.slider_vol.setToolTip("Volume")
 
-        self.lbl_channel = QLabel("", self)
-        self.lbl_channel.setStyleSheet("font-weight: 600;")
+        vol_row = QHBoxLayout()
+        vol_row.setContentsMargins(0, 0, 0, 0)
+        vol_row.setSpacing(10)
+        vol_row.addWidget(self.btn_mute)
+        vol_row.addWidget(self.slider_vol)
 
-        # "~Ns behind" live readout — sits to the LEFT of the Low Latency button.
+        self.lbl_channel = QLabel("", self)
+        self.lbl_channel.setObjectName("OsdChannelLabel")
+        # Yield horizontal space before the controls do, so the Low-Latency pill
+        # and right-side controls never get clipped in a narrow video column.
+        self.lbl_channel.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+
+        # "~Ns behind" live readout — a broadcast icon + mono text, sits to the
+        # LEFT of the Low Latency button (design's `#7FD0FF` one-off tint).
+        self._delay_icon = QLabel(self)
+        self._delay_icon.setPixmap(osd_icon("broadcast", theme.DELAY_TINT, 13).pixmap(13, 13))
         self.lbl_delay = QLabel("", self)
         self.lbl_delay.setObjectName("DelayLabel")
+        self.lbl_delay.setFont(theme.mono(11, QFont.Weight.Medium))
         self.lbl_delay.setToolTip("Approximate delay behind the live edge")
+        self._delay_has_data = False
 
-        self.btn_lowlat = QPushButton("Low Latency: OFF", self)
+        delay_row = QHBoxLayout()
+        delay_row.setContentsMargins(0, 0, 0, 0)
+        delay_row.setSpacing(5)
+        delay_row.addWidget(self._delay_icon)
+        delay_row.addWidget(self.lbl_delay)
+        self.delay_box = QWidget(self)
+        self.delay_box.setLayout(delay_row)
+        self.delay_box.setToolTip("Approximate delay behind the live edge")
+
+        # Low Latency pill: a static status dot (grey off / bright on) + label,
+        # via the button's icon slot (see _dot_icon — QPushButton already
+        # sizes/positions icon+text natively, so this avoids a fragile custom
+        # child-layout-inside-a-QPushButton).
+        self.btn_lowlat = QPushButton("Low Latency", self)
+        self.btn_lowlat.setObjectName("OsdLowLat")
+        self.btn_lowlat.setIconSize(QSize(13, 13))
         self.btn_lowlat.setCheckable(True)
         self.btn_lowlat.setToolTip(
             "Toggle buffering. OFF = deep cache (smooth, ~20s behind live). "
             "ON = close to live (jitter-vulnerable). Reloads the channel."
         )
 
-        self.btn_pip = QPushButton("⧉", self)
+        self.btn_pip = QPushButton(self)
+        self.btn_pip.setIcon(osd_icon("pip"))
+        self.btn_pip.setIconSize(self._osd_icon_size_sm)
+        self.btn_pip.setFixedSize(38, 38)
         self.btn_pip.setToolTip("Picture-in-Picture: float a small, always-on-top window (P)")
 
-        self.btn_full = QPushButton("⛶", self)
+        self.btn_full = QPushButton(self)
+        self.btn_full.setIcon(osd_icon("fullscreen"))
+        self.btn_full.setIconSize(self._osd_icon_size_sm)
+        self.btn_full.setFixedSize(38, 38)
         self.btn_full.setToolTip("Fullscreen (F)")
 
         # Thin reactive buffer bar across the top of the control strip.
         self.buffer_bar = BufferBar(self)
 
         controls = QHBoxLayout()
-        controls.setContentsMargins(12, 8, 12, 8)
-        controls.setSpacing(10)
+        controls.setContentsMargins(16, 13, 16, 13)
+        controls.setSpacing(12)
         controls.addWidget(self.btn_pause)
-        controls.addWidget(self.btn_mute)
-        controls.addWidget(self.slider_vol)
+        controls.addLayout(vol_row)
         controls.addWidget(self.lbl_channel, 1)
-        controls.addWidget(self.lbl_delay)
+        controls.addWidget(self.delay_box)
         controls.addWidget(self.btn_lowlat)
         controls.addWidget(self.btn_pip)
         controls.addWidget(self.btn_full)
@@ -178,10 +231,11 @@ class OsdBar(QWidget):
         layout.addWidget(self.buffer_bar)
         layout.addLayout(controls)
         # Widgets to hide when the bar is too narrow (PiP/compact mode).
+        # (delay_box has its own combined data+width+compact visibility rule —
+        # see _refresh_delay_box — so it isn't in this simple hide list.)
         self._compact_hidden = (
             self.slider_vol,
             self.lbl_channel,
-            self.lbl_delay,
             self.btn_lowlat,
         )
 
@@ -212,6 +266,8 @@ class OsdBar(QWidget):
         self._channel_name = name
         self.lbl_channel.setText(name)
         self.lbl_delay.setText("")
+        self._delay_has_data = False
+        self._refresh_delay_box()
 
     def update_live_stats(self, size: tuple[int, int] | None, behind: float | None) -> None:
         """Refresh the in-video resolution suffix and the behind-live readout."""
@@ -222,25 +278,53 @@ class OsdBar(QWidget):
             self.lbl_channel.setText(self._channel_name)
         if behind is not None and behind >= 1:
             self.lbl_delay.setText(f"~{behind:.0f}s behind")
+            self._delay_has_data = True
         else:
             self.lbl_delay.setText("")
+            self._delay_has_data = False
+        self._refresh_delay_box()
 
     def set_buffer(self, fraction: float) -> None:
         self.buffer_bar.set_fraction(fraction)
 
     def set_compact(self, compact: bool) -> None:
         """Hide secondary controls so the bar fits a small PiP window."""
+        self._compact = compact
         for w in self._compact_hidden:
             w.setVisible(not compact)
+        self._refresh_delay_box()
 
     def _refresh_pause(self, paused: bool) -> None:
-        self.btn_pause.setText("▶" if paused else "⏸")
+        self.btn_pause.setIcon(osd_icon("play" if paused else "pause"))
+        # Visual primary: violet gradient while playing, soft tint when paused.
+        self.btn_pause.setProperty("playing", not paused)
+        self.btn_pause.style().unpolish(self.btn_pause)
+        self.btn_pause.style().polish(self.btn_pause)
 
     def _refresh_mute(self, muted: bool) -> None:
-        self.btn_mute.setText("🔇" if muted else "🔊")
+        self.btn_mute.setIcon(osd_icon("mute" if muted else "volume"))
 
     def _refresh_lowlat(self, on: bool) -> None:
-        self.btn_lowlat.setText(f"Low Latency: {'ON' if on else 'OFF'}")
+        # State is shown by the checked (violet) styling, matching the redesign
+        # pill — the label stays constant so it never clips in a narrow OSD.
+        self.btn_lowlat.setChecked(on)
+        # Status dot: dim grey off, bright when latency mode is on — mirrors
+        # the design's dot next to the "Low Latency" label.
+        dot_color = theme.TEXT_HI if on else theme.TEXT_FAINT
+        self.btn_lowlat.setIcon(_dot_icon(dot_color))
+
+    def _refresh_delay_box(self) -> None:
+        """The "~Ns behind" readout only makes sense once there's live delay
+        data, and (like the Low Latency pill) drops out first in a narrow/
+        compact OSD."""
+        visible = self._delay_has_data and not self._compact and self.width() >= 520
+        self.delay_box.setVisible(visible)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        # Drop the least-essential readout first so the Low Latency pill and
+        # the PiP/fullscreen buttons never get clipped in a narrow video column.
+        self._refresh_delay_box()
+        super().resizeEvent(event)
 
     # -- actions -------------------------------------------------------- #
     def _on_pause(self) -> None:
@@ -264,11 +348,7 @@ class ChannelLabel(QLabel):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setStyleSheet(
-            "color: #ffffff; font-size: 20px; font-weight: 700;"
-            "background-color: rgba(15,15,18,190); border-radius: 8px;"
-            "padding: 8px 16px;"
-        )
+        self.setObjectName("ZapBanner")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hide()
         self._timer = QTimer(self)
@@ -296,18 +376,14 @@ class ReconnectOverlay(QWidget):
     def __init__(self, controller, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
-        self.setStyleSheet(
-            "background-color: rgba(10,10,12,200); border-radius: 12px;"
-        )
+        self.setObjectName("ReconnectPanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._label = QLabel("", self)
-        self._label.setStyleSheet("color: #ffffff; font-size: 18px;")
+        self._label.setObjectName("ReconnectText")
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._retry = QPushButton("Retry", self)
-        self._retry.setStyleSheet(
-            "color:#fff; background:#2d7d46; border:none; border-radius:6px;"
-            "padding:8px 18px; font-size:14px;"
-        )
+        self._retry.setObjectName("ReconnectRetry")
         self._retry.clicked.connect(self._on_retry)
         self._retry.hide()
 
@@ -353,10 +429,7 @@ class Toast(QLabel):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setStyleSheet(
-            "color:#fff; background-color: rgba(150,40,40,225); border-radius:8px;"
-            "padding:8px 16px; font-size:13px;"
-        )
+        self.setObjectName("Toast")
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hide()
@@ -477,6 +550,126 @@ class _ResizeHandle(QWidget):
         return QRect(x, y, w, h)
 
 
+class NowPlayingCard(QWidget):
+    """Top-left video overlay: channel logo/initials + name + LIVE pill, the
+    current programme, and a start—progress—end time row. Shows/hides with the
+    OSD. Data is fed in by the main window (logo + EPG); no network here."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("NowPlayingCard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._has_channel = False
+
+        self._logo = QLabel(self)
+        self._logo.setObjectName("NowPlayingLogo")
+        self._logo.setFixedSize(44, 44)
+        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._name = QLabel("", self)
+        self._name.setObjectName("NowPlayingName")
+        # Small red-tint pulsing chip (design: padding 2x7/radius 6) — NOT
+        # the bigger hero-style #LivePill (padding 4x10/radius 7).
+        self._live = QWidget(self)
+        self._live.setObjectName("LiveChipRed")
+        live_row = QHBoxLayout(self._live)
+        live_row.setContentsMargins(0, 0, 0, 0)
+        live_row.setSpacing(4)
+        live_row.addWidget(theme.LiveDot(theme.LIVE, 5))
+        live_text = QLabel("LIVE")
+        live_text.setObjectName("LiveChipRedText")
+        live_text.setFont(theme.mono(9, QFont.Weight.Bold))
+        live_row.addWidget(live_text)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(9)
+        name_row.addWidget(self._name)
+        name_row.addWidget(self._live)
+        name_row.addStretch(1)
+
+        self._program = QLabel("", self)
+        self._program.setObjectName("NowPlayingProgram")
+        # marginTop:3px in the design — no uniform inter-row spacing (see
+        # col.setSpacing(0) below), each row carries its own top margin.
+        self._program.setContentsMargins(0, 3, 0, 0)
+
+        self._start = QLabel("", self)
+        self._start.setObjectName("NowPlayingTime")
+        self._start.setFont(theme.mono(10))
+        self._end = QLabel("", self)
+        self._end.setObjectName("NowPlayingTime")
+        self._end.setFont(theme.mono(10))
+        self._progress = QProgressBar(self)
+        self._progress.setObjectName("NowPlayingProgress")
+        self._progress.setRange(0, 1000)
+        self._progress.setTextVisible(False)
+        self._progress.setFixedSize(130, 3)  # design: 130px x 3px track
+        time_row = QHBoxLayout()
+        time_row.setContentsMargins(0, 7, 0, 0)  # marginTop:7px in the design
+        time_row.setSpacing(8)
+        time_row.addWidget(self._start)
+        time_row.addWidget(self._progress)  # fixed 130px — no stretch needed
+        time_row.addWidget(self._end)
+        self._time_box = QWidget(self)
+        self._time_box.setLayout(time_row)
+
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addLayout(name_row)
+        col.addWidget(self._program)
+        col.addWidget(self._time_box)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(12, 12, 16, 12)  # design: 12px 16px 12px 12px
+        root.setSpacing(13)
+        # design: alignItems:'center' — the logo centers against the whole
+        # (name+program+time) column, not just its top line.
+        root.addWidget(self._logo, 0, Qt.AlignmentFlag.AlignVCenter)
+        root.addLayout(col)
+        self.setMaximumWidth(440)
+        self.hide()
+
+    def set_channel(self, name: str, logo: QPixmap | None = None) -> None:
+        self._has_channel = bool(name)
+        self._name.setText(clean_name(name))
+        if logo is not None and not logo.isNull():
+            self.set_logo(logo)
+        else:
+            self._logo.setPixmap(placeholder_pixmap(name, QSize(44, 44), 10, 15))
+        self.clear_program()
+        self.adjustSize()
+
+    def set_logo(self, logo: QPixmap) -> None:
+        if logo is not None and not logo.isNull():
+            self._logo.setPixmap(
+                logo.scaled(
+                    QSize(44, 44),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
+    def set_program(
+        self, program: str | None, start: str, end: str, fraction: float
+    ) -> None:
+        if program:
+            self._program.setText(clean_name(program))
+            self._program.show()
+            self._start.setText(start)
+            self._end.setText(end)
+            self._progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
+            self._time_box.show()
+        else:
+            self.clear_program()
+        self.adjustSize()
+
+    def clear_program(self) -> None:
+        self._program.hide()
+        self._time_box.hide()
+
+    def has_channel(self) -> bool:
+        return self._has_channel
+
+
 class VideoContainer(QWidget):
     """Hosts the mpv GL widget and all overlays; manages OSD auto-hide + PiP."""
 
@@ -498,6 +691,18 @@ class VideoContainer(QWidget):
         self.channel_label = ChannelLabel(self)
         self.reconnect = ReconnectOverlay(controller, self)
         self.toast = Toast(self)
+        self.now_playing = NowPlayingCard(self)
+        # Small top-right utility button (reload channel / toggle HLS) — the
+        # design's player screen keeps small icon buttons floating over the
+        # video rather than a separate header strip; MainWindow attaches the
+        # menu (this widget only owns the button + its placement).
+        self.gear_btn = QPushButton(self)
+        self.gear_btn.setObjectName("VideoGearBtn")
+        self.gear_btn.setIcon(nav_icon("settings", theme.OSD_TEXT, 16))
+        self.gear_btn.setIconSize(QSize(16, 16))
+        self.gear_btn.setFixedSize(38, 38)
+        self.gear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.gear_btn.setToolTip("Channel options")
         # Eight border resize grips (shown only in PiP).
         self._resize_handles = [_ResizeHandle(self, d) for d in _RESIZE_DIRECTIONS]
 
@@ -539,11 +744,18 @@ class VideoContainer(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         self.video.setGeometry(self.rect())
         bar_h = self.osd.sizeHint().height()
-        self.osd.setGeometry(0, self.height() - bar_h, self.width(), bar_h)
+        # Floating OSD: inset from the edges so it reads as a rounded card (the
+        # redesign's floating control bar). PiP is too small for margins.
+        m = 0 if getattr(self, "_pip", False) else 18
+        self.osd.setGeometry(m, self.height() - bar_h - m, self.width() - 2 * m, bar_h)
         self.osd.raise_()
         self.channel_label.raise_()
         self.reconnect.raise_()
         self.toast.raise_()
+        self.now_playing.move(18, 18)
+        self.now_playing.raise_()
+        self.gear_btn.move(self.width() - self.gear_btn.width() - 18, 18)
+        self.gear_btn.raise_()
         self._layout_resize_handles()
         self.channel_label._reposition()
         self.reconnect._reposition()
@@ -627,6 +839,9 @@ class VideoContainer(QWidget):
     def set_pip(self, on: bool) -> None:
         self._pip = on
         self.osd.set_compact(on)
+        if on:
+            self.now_playing.hide()  # too small for the now-playing card
+            self.gear_btn.hide()
         for handle in self._resize_handles:
             handle.setVisible(on)
             if on:
@@ -681,6 +896,13 @@ class VideoContainer(QWidget):
             if self._pip:
                 for handle in self._resize_handles:
                     handle.raise_()
+            else:
+                if self.now_playing.has_channel():
+                    self.now_playing.move(18, 18)
+                    self.now_playing.show()
+                    self.now_playing.raise_()
+                self.gear_btn.show()
+                self.gear_btn.raise_()
             self.unsetCursor()
         self._hide_timer.start(_OSD_HIDE_MS)
 
@@ -692,6 +914,8 @@ class VideoContainer(QWidget):
             self._hide_timer.start(_OSD_HIDE_MS)
             return
         self.osd.hide()
+        self.now_playing.hide()
+        self.gear_btn.hide()
         if self._fullscreen:
             self.setCursor(QCursor(Qt.CursorShape.BlankCursor))
 
@@ -702,6 +926,16 @@ class VideoContainer(QWidget):
         self.osd.sync_from_controller()
         if name:
             self.channel_label.flash(name)
+            self.now_playing.set_channel(name)  # logo + program fed by main window
+            if not self._pip:
+                # Reveal the card now; _show_osd only reveals it on a hidden->shown
+                # transition, so a channel load while the OSD is already up needs an
+                # explicit show (otherwise the card stays hidden until the next zap).
+                if not self.osd.isHidden():
+                    self.now_playing.move(18, 18)
+                    self.now_playing.show()
+                    self.now_playing.raise_()
+                self._show_osd()
 
     def _update_live_stats(self) -> None:
         c = self._controller

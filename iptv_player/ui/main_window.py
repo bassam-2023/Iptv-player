@@ -9,13 +9,15 @@ persistence of the last-watched channel + player prefs.
 
 from __future__ import annotations
 
+import base64
 import datetime
 import logging
 import sys
+import time
 
 import requests
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QCursor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -28,24 +30,26 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
-    QPushButton,
     QSplitter,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import updater
 from ..config import (
+    RECENT_LIMIT,
     Config,
     Profile,
     XtreamConfig,
     get_active_profile,
     load_favorites,
     load_profiles,
+    load_recent,
+    rename_profile_data,
     save_config,
     save_favorites,
     save_profiles,
+    save_recent,
 )
 from ..player.controller import PlayerController, build_mpv_options
 from ..player.gl_widget import MpvGlWidget
@@ -54,6 +58,8 @@ from ..xtream.models import Stream
 from .home_page import HomePage
 from .icons import category_icon, channel_icon, favorite_icon
 from .login import ProfileDialog
+from .textfmt import clean_name
+from .titlebar import TitleBar
 from .update_dialog import UpdateDialog
 from .video_container import VideoContainer
 from .workers import run_async
@@ -61,6 +67,36 @@ from .workers import run_async
 log = logging.getLogger(__name__)
 
 _LOGO_LIMIT = 80  # cap eager logo fetches per category
+
+# Edge-resize grips for the frameless window: key -> (Qt.Edge flags, cursor).
+_GRIP_EDGES = {
+    "top": (Qt.Edge.TopEdge, Qt.CursorShape.SizeVerCursor),
+    "bottom": (Qt.Edge.BottomEdge, Qt.CursorShape.SizeVerCursor),
+    "left": (Qt.Edge.LeftEdge, Qt.CursorShape.SizeHorCursor),
+    "right": (Qt.Edge.RightEdge, Qt.CursorShape.SizeHorCursor),
+    "topleft": (Qt.Edge.TopEdge | Qt.Edge.LeftEdge, Qt.CursorShape.SizeFDiagCursor),
+    "topright": (Qt.Edge.TopEdge | Qt.Edge.RightEdge, Qt.CursorShape.SizeBDiagCursor),
+    "bottomleft": (Qt.Edge.BottomEdge | Qt.Edge.LeftEdge, Qt.CursorShape.SizeBDiagCursor),
+    "bottomright": (Qt.Edge.BottomEdge | Qt.Edge.RightEdge, Qt.CursorShape.SizeFDiagCursor),
+}
+
+
+class _WindowGrip(QWidget):
+    """A thin, invisible border strip that resizes the top-level window via
+    Qt's native system-resize (no manual WM_NCHITTEST/ctypes involved)."""
+
+    def __init__(self, window: QWidget, edge_key: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._window = window
+        self._edges, cursor = _GRIP_EDGES[edge_key]
+        self.setCursor(QCursor(cursor))
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self._window.windowHandle()
+            if handle is not None and handle.startSystemResize(self._edges):
+                return
+        super().mousePressEvent(event)
 _LOGO_SIZE = 32
 _ROLE_ID = Qt.ItemDataRole.UserRole
 _FAV_CAT = "__favorites__"  # sentinel category id for the Favorites pseudo-category
@@ -114,11 +150,37 @@ class MainWindow(QMainWindow):
         ]
         self._fav_ids: set[int] = {s.id for s in self._favorites}
 
+        # Recently-watched history (per-profile) for the dashboard.
+        self._recent: list[Stream] = []
+        self._recent_when: dict[int, int] = {}
+        self._load_recent(self._profile_name())
+        # Lazily-loaded full channel list for dashboard global search.
+        self._search_index: list[Stream] | None = None
+        self._vod_loaded = False     # movies fetched once per active profile
+        self._series_loaded = False  # series fetched once per active profile
+        self._decoder_text = "—"     # current decoder, mirrored to Settings
+        self._decoder_hw = False
+        self._featured_stream = None  # the Spotlight hero's featured channel
+        # Larger logos for dashboard tiles, keyed by URL.
+        self._home_logo_cache: dict[str, QPixmap] = {}
+
         # Restore targets (resolved after the relevant fetch completes).
         self._pending_restore_cat = config.state.last_category_id or None
         self._pending_restore_stream = config.state.last_stream_id or None
 
-        self.resize(1280, 760)
+        # Frameless window: the redesign replaces the native OS title bar
+        # with a custom one (see TitleBar / _build_ui). "Maximize" is tracked
+        # ourselves (manual full-availableGeometry sizing) rather than via
+        # real Qt/OS maximize, which sidesteps the WM_NCCALCSIZE dance a
+        # frameless window would otherwise need to avoid covering the taskbar.
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self._is_win_maximized = False
+        self._pre_maximize_geometry = None
+
+        # Wider than before the persistent sidebar: it now shows on every
+        # page (Live TV included), so the default window needs the extra
+        # ~230px to keep the same video/OSD width it had previously.
+        self.resize(1500, 800)
         self._update_title()
 
         # --- player core ------------------------------------------------ #
@@ -189,52 +251,19 @@ class MainWindow(QMainWindow):
         outer.setStretchFactor(1, 1)
         outer.setSizes([560, 900])
 
-        content = QWidget()
-        content.setObjectName("Root")
-        self._root_layout = QHBoxLayout(content)
+        # Live TV page = the 3-column content (categories | channels | video),
+        # installed into HomePage's persistent-sidebar shell as PAGE_LIVE —
+        # the design keeps the sidebar visible on every screen, Live TV
+        # included, rather than swapping to a separate top-level page.
+        live_page = QWidget()
+        live_page.setObjectName("Root")
+        self._root_layout = QHBoxLayout(live_page)
         self._root_layout.setContentsMargins(12, 12, 12, 12)
         self._root_layout.addWidget(outer)
 
-        # Player page = slim header strip + the 3-column content.
-        self._header = self._build_player_header()
-        self._player_page = QWidget()
-        player_layout = QVBoxLayout(self._player_page)
-        player_layout.setContentsMargins(0, 0, 0, 0)
-        player_layout.setSpacing(0)
-        player_layout.addWidget(self._header)
-        player_layout.addWidget(content, 1)
-
-        # Home / start page.
-        self._home = HomePage(updater.current_version())
-        self._wire_home()
-
-        # Stack: Home (0) and Player (1).
-        self._stack = QStackedWidget()
-        self._stack.addWidget(self._home)
-        self._stack.addWidget(self._player_page)
-        self.setCentralWidget(self._stack)
-
-        # Status bar: message (left) + decoder indicator (right).
-        self._status_decode = QLabel("decode: —")
-        self.statusBar().addPermanentWidget(self._status_decode)
-        self.statusBar().showMessage("Ready")
-
-        self._refresh_home()
-        self._update_title()
-
-    def _build_player_header(self) -> QWidget:
-        header = QWidget()
-        header.setObjectName("PlayerHeader")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(10, 6, 10, 6)
-        row.setSpacing(8)
-
-        btn_home = QPushButton("⌂  Home")
-        btn_home.clicked.connect(self._show_home)
-        self._header_profile = QLabel("")
-        self._header_profile.setObjectName("HeaderProfile")
-
-        btn_gear = QPushButton("⚙")
+        # Small utility button floating over the video (top-right): reload
+        # the current channel / toggle HLS — the design's player screen has
+        # no separate header strip, just small icon buttons over the video.
         gear_menu = QMenu(self)
         act_reload = gear_menu.addAction("Reload channel")
         act_reload.triggered.connect(self.controller._reload_current)
@@ -244,32 +273,124 @@ class MainWindow(QMainWindow):
         self.act_hls.toggled.connect(
             lambda on: self._set_stream_format("m3u8" if on else "ts")
         )
-        btn_gear.setMenu(gear_menu)
+        self.video_container.gear_btn.setMenu(gear_menu)
 
-        row.addWidget(btn_home)
-        row.addWidget(self._header_profile)
-        row.addStretch(1)
-        row.addWidget(btn_gear)
-        return header
+        # Home page owns the persistent sidebar + every content page
+        # (dashboard, Live TV, Favorites, Search, Settings, Guide, VOD…).
+        self._home = HomePage(updater.current_version(), logo_loader=self._load_card_logo)
+        self._home.set_live_page(live_page)
+        self._wire_home()
+
+        # Custom frameless title bar sits above everything.
+        self._titlebar = TitleBar()
+        self._titlebar.minimize_clicked.connect(self.showMinimized)
+        self._titlebar.maximize_clicked.connect(self._toggle_maximize)
+        self._titlebar.close_clicked.connect(self.close)
+        self._titlebar.drag_requested.connect(self._on_titlebar_drag)
+        self._titlebar.double_clicked.connect(self._toggle_maximize)
+
+        root = QWidget()
+        root_col = QVBoxLayout(root)
+        root_col.setContentsMargins(0, 0, 0, 0)
+        root_col.setSpacing(0)
+        root_col.addWidget(self._titlebar)
+        root_col.addWidget(self._home, 1)
+        self.setCentralWidget(root)
+
+        # Border resize grips float above everything (children of the window
+        # itself, not the central widget, so they're never clipped by it).
+        self._edge_grips = {key: _WindowGrip(self, key, self) for key in _GRIP_EDGES}
+        self._layout_edge_grips()
+
+        # Status bar: message (left) + decoder indicator (right).
+        self._status_decode = QLabel("decode: —")
+        self.statusBar().addPermanentWidget(self._status_decode)
+        self.statusBar().showMessage("Ready")
+
+        self._refresh_home()
+        self._update_title()
 
     def _wire_home(self) -> None:
         h = self._home
         h.profile_chosen.connect(self._on_home_profile_chosen)
         h.add_profile_requested.connect(self._add_profile)
+        h.edit_profile_requested.connect(self._edit_profile)
         h.remove_profile_requested.connect(self._remove_current_profile)
-        h.continue_requested.connect(self._show_player)
+        h.continue_requested.connect(self._on_home_continue)
+        h.live_tv_requested.connect(self._show_player)
+        h.channel_chosen.connect(self._on_home_channel_chosen)
+        h.category_opened.connect(self._on_search_category)
+        h.search_index_requested.connect(self._load_search_index)
+        h.guide_requested.connect(self._load_guide)
+        h.guide_epg_requested.connect(self._fetch_guide_epg)
+        mp = h.movies_page
+        mp.load_requested.connect(self._load_movies)
+        mp.category_requested.connect(self._load_movies_category)
+        mp.info_requested.connect(self._open_movie_detail)
+        mp.play_requested.connect(self._play_media)
+        sp = h.series_page
+        sp.load_requested.connect(self._load_series)
+        sp.category_requested.connect(self._load_series_category)
+        sp.info_requested.connect(self._open_series_detail)
+        sp.play_requested.connect(self._play_media)
+        h.favorite_toggled.connect(self._toggle_featured_favorite)
         h.format_changed.connect(self._set_stream_format)
+        h.low_latency_changed.connect(self._on_settings_low_latency)
         h.check_updates_requested.connect(lambda: self._check_for_updates(silent=False))
         h.account_requested.connect(self._show_account)
         h.hotkeys_requested.connect(self._show_hotkeys)
 
     def _refresh_home(self) -> None:
         self._home.set_profiles(self._profiles, self._profile_name())
+        self._home.set_active_meta(len(self._categories) if self._categories else None)
+
         cur = self.controller.current_stream
-        self._home.set_continue(cur.name if cur else None)
+        resume = cur or (self._recent[0] if self._recent else None)
+        self._featured_stream = resume
+        if resume is not None:
+            # Home hero: the program comes from EPG (set_now_next); until then show
+            # the channel's category — never the resolution string.
+            subtitle = clean_name(getattr(resume, "category", "") or "") or "Live now"
+            self._home.set_continue(resume.name, subtitle)
+            if getattr(resume, "icon", None):
+                self._home.set_continue_logo(resume.icon)
+            self._fetch_hero_epg(resume)
+        else:
+            self._home.set_continue(None)
+        self._push_home_stats()
+
+        self._home.set_recent(
+            [(s, self._relative_time(self._recent_when.get(s.id))) for s in self._recent]
+        )
+        self._home.set_favorites(self._favorites)
+        # "Trending in {current category}" = the channels we already have loaded.
+        cur_cat = self.list_cat.currentItem()
+        self._home.set_trending(
+            cur_cat.text() if cur_cat is not None else "", list(self._channels[:18])
+        )
         self._home.set_format(self._stream_format)
-        if getattr(self, "_header_profile", None) is not None:
-            self._header_profile.setText(self._profile_name())
+        self._home.set_low_latency(self._config.player.low_latency)
+        self._home.set_decoder(self._decoder_text, self._decoder_hw)
+        info = self._user_info or {}
+        self._home.set_account(
+            self._profile_name(),
+            info.get("status"),
+            self._format_expiry(info.get("exp_date")) if info else None,
+            (f"{info.get('active_cons', '?')} / {info.get('max_connections', '?')}"
+             if info else None),
+        )
+        if getattr(self, "_titlebar", None) is not None:
+            self._titlebar.set_profile(self._profile_name())
+
+    def _on_settings_low_latency(self, on: bool) -> None:
+        self.controller.set_low_latency(on)
+        self.video_container.osd.sync_from_controller()
+
+    def _toggle_featured_favorite(self) -> None:
+        stream = getattr(self, "_featured_stream", None)
+        if stream is not None:
+            self._toggle_favorite(stream)
+            self._home.set_favorites(self._favorites)  # refresh the home row
 
     def _show_home(self) -> None:
         if self._is_fullscreen:
@@ -277,10 +398,11 @@ class MainWindow(QMainWindow):
         if self._is_pip:
             self._set_pip(False)
         self._refresh_home()
-        self._stack.setCurrentWidget(self._home)
+        self._load_search_index()  # populates the Channels stat + powers search
+        self._home.show_dashboard()
 
     def _show_player(self) -> None:
-        self._stack.setCurrentWidget(self._player_page)
+        self._home.show_live()
         self.video_container.setFocus()
 
     def _on_home_profile_chosen(self, profile: Profile) -> None:
@@ -288,6 +410,313 @@ class MainWindow(QMainWindow):
             self._show_player()
             return
         self._switch_profile(profile, on_applied=self._show_player)
+
+    def _on_home_continue(self) -> None:
+        """Resume: keep the live channel if any, else replay the most recent."""
+        if self.controller.current_stream is None and self._recent:
+            self._on_home_channel_chosen(self._recent[0])
+            return
+        self._show_player()
+
+    def _on_home_channel_chosen(self, stream: Stream) -> None:
+        """Quick-launch a channel picked from the dashboard (recent/fav/search)."""
+        self._play_stream(stream)
+        row = self._row_for_stream_id(stream.id)
+        if row is not None:
+            self.list_chan.setCurrentRow(row)
+        self._show_player()
+
+    def _on_search_category(self, category) -> None:
+        """Open a category (picked in Search) in the Live TV browser."""
+        for row in range(self.list_cat.count()):
+            if self.list_cat.item(row).data(_ROLE_ID) == category.id:
+                self.list_cat.setCurrentRow(row)
+                break
+        self._show_player()
+
+    # ------------------------------------------------------------------ #
+    # Dashboard helpers: recent history, logos, global search
+    # ------------------------------------------------------------------ #
+    def _load_recent(self, profile_name: str) -> None:
+        raw = load_recent(profile_name)
+        self._recent = [self._dict_to_stream(d) for d in raw]
+        self._recent_when = {
+            int(d.get("id", 0)): int(d.get("watched_at", 0) or 0) for d in raw
+        }
+
+    def _record_recent(self, stream: Stream) -> None:
+        self._recent = [s for s in self._recent if s.id != stream.id]
+        self._recent.insert(0, stream)
+        self._recent = self._recent[:RECENT_LIMIT]
+        self._recent_when[stream.id] = int(time.time())
+        save_recent(self._profile_name(), self._recent_dicts())
+
+    def _recent_dicts(self) -> list[dict]:
+        out = []
+        for s in self._recent:
+            d = self._stream_to_dict(s)
+            d["watched_at"] = self._recent_when.get(s.id, 0)
+            out.append(d)
+        return out
+
+    @staticmethod
+    def _relative_time(ts: int | None) -> str:
+        if not ts:
+            return ""
+        delta = max(0, int(time.time()) - int(ts))
+        if delta < 60:
+            return "just now"
+        if delta < 3600:
+            return f"{delta // 60}m ago"
+        if delta < 86400:
+            return f"{delta // 3600}h ago"
+        return f"{delta // 86400}d ago"
+
+    def _load_card_logo(self, url: str, callback) -> None:
+        """Fetch (and cache) a full-size channel logo for the dashboard tiles."""
+        cached = self._home_logo_cache.get(url)
+        if cached is not None:
+            callback(cached)
+            return
+
+        def _done(data: bytes | None) -> None:
+            if not data:
+                return
+            pix = QPixmap()
+            if pix.loadFromData(data):
+                self._home_logo_cache[url] = pix
+                callback(pix)
+
+        run_async(
+            _fetch_icon_bytes,
+            url,
+            self._icon_session,
+            on_result=_done,
+            on_error=lambda _e: None,
+        )
+
+    def _load_search_index(self) -> None:
+        if self._search_index is not None:
+            self._home.set_search_index(self._search_index)
+            return
+        run_async(
+            lambda: self._client.get_streams(None),
+            on_result=self._on_search_index,
+            on_error=lambda _e: None,
+        )
+
+    def _on_search_index(self, streams: list[Stream]) -> None:
+        self._search_index = streams
+        self._home.set_search_index(streams)
+        self._push_home_stats()
+
+    def _push_home_stats(self) -> None:
+        """Feed the dashboard's 4-card stats row with real counts."""
+        channels = len(self._search_index) if self._search_index is not None else None
+        categories = len(self._categories) if self._categories else None
+        self._home.set_stats(
+            channels, categories, len(self._favorites), len(self._recent)
+        )
+
+    # ------------------------------------------------------------------ #
+    # TV Guide (EPG grid) — channels + lazy per-row programmes
+    # ------------------------------------------------------------------ #
+    def _load_guide(self) -> None:
+        channels = list(self._channels or self._search_index or [])
+        self._home.set_guide_channels(channels[:120])
+        if not channels:
+            self._load_search_index()  # nothing loaded yet; fetch the full list
+
+    def _fetch_guide_epg(self, stream_id: int) -> None:
+        run_async(
+            lambda: self._client.get_simple_data_table(stream_id),
+            on_result=lambda progs: self._home.set_guide_programmes(stream_id, progs),
+            on_error=lambda _e: self._home.set_guide_programmes(stream_id, []),
+        )
+
+    # ------------------------------------------------------------------ #
+    # Movies / VOD (read-only browse + play)
+    # ------------------------------------------------------------------ #
+    def _load_movies(self) -> None:
+        if getattr(self, "_vod_loaded", False):
+            return
+        self._vod_loaded = True
+        run_async(
+            self._client.get_vod_categories,
+            on_result=self._home.movies_page.set_categories,
+            on_error=lambda _e: None,
+        )
+        self._load_movies_category(None)
+
+    def _load_movies_category(self, category_id) -> None:
+        run_async(
+            lambda: self._client.get_vod_streams(category_id),
+            on_result=self._home.movies_page.set_items,
+            on_error=lambda _e: self._home.movies_page.set_items([]),
+        )
+
+    def _open_movie_detail(self, movie) -> None:
+        self._home.movies_page.show_detail(movie, {})  # immediate, then enrich
+        run_async(
+            lambda: self._client.get_vod_info(movie.id),
+            on_result=lambda info: self._home.movies_page.show_detail(movie, info),
+            on_error=lambda _e: None,
+        )
+
+    def _play_media(self, item) -> None:
+        """Play a VOD movie / episode through the existing player (not live)."""
+        if hasattr(item, "season"):  # Episode
+            url = self._client.build_series_url(item)
+        else:  # Movie
+            url = self._client.build_vod_url(item)
+        self.controller.load(item, url)
+        self._show_player()
+
+    # ------------------------------------------------------------------ #
+    # Series (read-only browse + play)
+    # ------------------------------------------------------------------ #
+    def _load_series(self) -> None:
+        if getattr(self, "_series_loaded", False):
+            return
+        self._series_loaded = True
+        run_async(
+            self._client.get_series_categories,
+            on_result=self._home.series_page.set_categories,
+            on_error=lambda _e: None,
+        )
+        self._load_series_category(None)
+
+    def _load_series_category(self, category_id) -> None:
+        run_async(
+            lambda: self._client.get_series(category_id),
+            on_result=self._home.series_page.set_items,
+            on_error=lambda _e: self._home.series_page.set_items([]),
+        )
+
+    def _open_series_detail(self, series) -> None:
+        self._home.series_page.show_detail(series, {}, [])  # immediate shell
+
+        def _done(info) -> None:
+            episodes = XtreamClient.parse_episodes(info)
+            self._home.series_page.show_detail(series, info, episodes)
+
+        run_async(
+            lambda: self._client.get_series_info(series.id),
+            on_result=_done,
+            on_error=lambda _e: None,
+        )
+
+    def _fetch_hero_epg(self, stream: Stream) -> None:
+        """Best-effort now/next for the dashboard hero (read-only EPG metadata —
+        never opens a stream, so it's safe alongside the one live connection)."""
+        sid = stream.id
+        self._hero_epg_target = sid
+        run_async(
+            lambda: self._client.get_short_epg(sid, 3),
+            on_result=lambda listings: self._on_hero_epg(sid, listings),
+            on_error=lambda _e: None,
+        )
+
+    def _on_hero_epg(self, sid: int, listings) -> None:
+        if getattr(self, "_hero_epg_target", None) != sid:
+            return  # a newer hero superseded this fetch
+        now_t, next_t, frac = self._parse_now_next(listings)
+        if now_t or next_t:
+            self._home.set_now_next(now_t, next_t, frac)
+
+    def _fetch_now_playing(self, stream: Stream) -> None:
+        """Feed the player's now-playing overlay: logo + current programme
+        (both read-only — the logo is cached, EPG is metadata, no stream)."""
+        card = self.video_container.now_playing
+        if getattr(stream, "icon", None):
+            self._load_card_logo(stream.icon, card.set_logo)
+        sid = stream.id
+        self._now_playing_target = sid
+        run_async(
+            lambda: self._client.get_short_epg(sid, 4),
+            on_result=lambda listings: self._on_now_playing_epg(sid, listings),
+            on_error=lambda _e: None,
+        )
+
+    def _on_now_playing_epg(self, sid: int, listings) -> None:
+        if getattr(self, "_now_playing_target", None) != sid:
+            return
+        cur = self.controller.current_stream
+        if cur is None or cur.id != sid:
+            return
+        title, start, end, frac = self._now_programme(listings)
+        self.video_container.now_playing.set_program(title, start, end, frac)
+
+    @staticmethod
+    def _epg_rows(listings) -> list[tuple[int, int, str]]:
+        """Decode + sort short-EPG listings into (start, stop, title) rows."""
+        rows: list[tuple[int, int, str]] = []
+        if not isinstance(listings, list):
+            return rows
+        for item in listings:
+            if not isinstance(item, dict):
+                continue
+            try:
+                start = int(item.get("start_timestamp"))
+                stop = int(item.get("stop_timestamp"))
+            except (TypeError, ValueError):
+                continue
+            raw = item.get("title") or ""
+            try:
+                title = base64.b64decode(raw).decode("utf-8", "replace").strip()
+            except (ValueError, TypeError):
+                title = str(raw)
+            rows.append((start, stop, title))
+        rows.sort()
+        return rows
+
+    @staticmethod
+    def _hhmm(ts: int) -> str:
+        try:
+            return datetime.datetime.fromtimestamp(ts).strftime("%H:%M")
+        except (ValueError, OSError, OverflowError):
+            return ""
+
+    @staticmethod
+    def _now_programme(listings) -> tuple[str | None, str, str, float]:
+        """Current programme as (title, start_hhmm, end_hhmm, fraction)."""
+        now = int(time.time())
+        for start, stop, title in MainWindow._epg_rows(listings):
+            if start <= now < stop:
+                frac = (now - start) / (stop - start) if stop > start else 0.0
+                return (
+                    title,
+                    MainWindow._hhmm(start),
+                    MainWindow._hhmm(stop),
+                    max(0.0, min(1.0, frac)),
+                )
+        return (None, "", "", 0.0)
+
+    @staticmethod
+    def _parse_now_next(listings) -> tuple[str | None, str | None, float]:
+        rows = MainWindow._epg_rows(listings)
+        if not rows:
+            return (None, None, 0.0)
+        now = int(time.time())
+        current = upcoming = None
+        for i, (start, stop, title) in enumerate(rows):
+            if start <= now < stop:
+                current = (start, stop, title)
+                if i + 1 < len(rows):
+                    upcoming = rows[i + 1]
+                break
+        if current is None:
+            for row in rows:
+                if row[0] >= now:
+                    upcoming = row
+                    break
+        if current:
+            start, stop, title = current
+            frac = (now - start) / (stop - start) if stop > start else 0.0
+            return (title, upcoming[2] if upcoming else None, max(0.0, min(1.0, frac)))
+        if upcoming:
+            return (None, upcoming[2], 0.0)
+        return (None, None, 0.0)
 
     def _glass_panel(self, title: str, widgets: list[QWidget]) -> QFrame:
         """Wrap a header + widgets in a rounded translucent 'glass' frame."""
@@ -315,8 +744,8 @@ class MainWindow(QMainWindow):
     def _update_title(self) -> None:
         name = self._profile_name()
         self.setWindowTitle(f"IPTV Player — {name}" if name else "IPTV Player")
-        if getattr(self, "_header_profile", None) is not None:
-            self._header_profile.setText(name)
+        if getattr(self, "_titlebar", None) is not None:
+            self._titlebar.set_profile(name)
 
     def _switch_profile(self, profile: Profile, on_applied=None) -> None:
         if self._active_profile is not None and profile.name == self._active_profile.name:
@@ -362,6 +791,10 @@ class MainWindow(QMainWindow):
 
         self._favorites = [self._dict_to_stream(d) for d in load_favorites(profile.name)]
         self._fav_ids = {s.id for s in self._favorites}
+        self._load_recent(profile.name)
+        self._search_index = None    # re-fetched lazily for the new account
+        self._vod_loaded = False     # movies reload for the new account
+        self._series_loaded = False  # series reload for the new account
         self._pending_restore_cat = None
         self._pending_restore_stream = None
 
@@ -389,6 +822,77 @@ class MainWindow(QMainWindow):
         save_profiles(self._profiles)
         client = XtreamClient(new.host, new.username, new.password)
         self._apply_profile(new, client, dlg.user_info)  # already validated
+
+    def _edit_profile(self, profile: Profile) -> None:
+        """Edit a saved playlist's nickname / host / username / password."""
+        idx = next((i for i, p in enumerate(self._profiles) if p is profile), None)
+        if idx is None:
+            idx = next(
+                (i for i, p in enumerate(self._profiles) if p.name == profile.name), None
+            )
+        if idx is None:
+            return
+        dlg = ProfileDialog(self, profile=profile, title=f"Edit '{profile.name}'")
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        updated = dlg.profile  # validated, host normalized
+        old_name = profile.name
+
+        # Keep nicknames unique across the other profiles.
+        others = {p.name for j, p in enumerate(self._profiles) if j != idx}
+        if updated.name in others:
+            i = 2
+            while f"{updated.name} ({i})" in others:
+                i += 1
+            updated.name = f"{updated.name} ({i})"
+
+        renamed = updated.name != old_name
+        creds_changed = (
+            updated.host != profile.host
+            or updated.username != profile.username
+            or updated.password != profile.password
+        )
+        is_active = old_name == self._profile_name()
+
+        if renamed:
+            rename_profile_data(old_name, updated.name)  # move favorites + history
+        self._profiles[idx] = updated
+        save_profiles(self._profiles)
+
+        if is_active:
+            self._active_profile = updated
+            self._config.state.active_profile = updated.name
+            self._client = XtreamClient(updated.host, updated.username, updated.password)
+            self._user_info = dlg.user_info or self._user_info
+            self._config.xtream = XtreamConfig(
+                updated.host, updated.username, updated.password
+            )
+            # Favorites / recently-watched may have moved to the new nickname.
+            self._favorites = [
+                self._dict_to_stream(d) for d in load_favorites(self._profile_name())
+            ]
+            self._fav_ids = {s.id for s in self._favorites}
+            self._load_recent(self._profile_name())
+            self._update_title()
+            if creds_changed:
+                # Different account/login -> drop the old stream and reload.
+                try:
+                    self.controller.stop()
+                except Exception:  # pragma: no cover
+                    pass
+                self._config.state.last_stream_id = 0
+                self._config.state.last_category_id = ""
+                self._search_index = None
+                self._channels = []
+                self.list_chan.clear()
+                self._channel_generation += 1
+                self.video_container.osd.set_channel_name("")
+                self._pending_restore_cat = None
+                self._pending_restore_stream = None
+                self._load_categories()
+            save_config(self._config)
+        self._refresh_home()
+        self.statusBar().showMessage(f"Saved '{updated.name}'")
 
     def _remove_current_profile(self) -> None:
         if len(self._profiles) <= 1 or self._active_profile is None:
@@ -487,11 +991,14 @@ class MainWindow(QMainWindow):
         all_item.setData(_ROLE_ID, None)
         self.list_cat.addItem(all_item)
         for cat in categories:
-            item = QListWidgetItem(self._cat_icon, cat.name)
+            item = QListWidgetItem(self._cat_icon, clean_name(cat.name))
             item.setData(_ROLE_ID, cat.id)
             self.list_cat.addItem(item)
         self.list_cat.blockSignals(False)
         self.statusBar().showMessage(f"{len(categories)} categories")
+        self._home.set_active_meta(len(categories) if categories else None)
+        self._home.set_search_categories(categories)
+        self._push_home_stats()
 
         # Choose initial category: restored, else first real one, else Favorites.
         # Rows: 0=Favorites, 1=All channels, 2+=categories.
@@ -544,7 +1051,7 @@ class MainWindow(QMainWindow):
         """Fill the channel list from self._channels (shared by streams + favs)."""
         self.list_chan.clear()
         for stream in self._channels:
-            item = QListWidgetItem(self._chan_icon, stream.name)
+            item = QListWidgetItem(self._chan_icon, clean_name(stream.name))
             item.setData(_ROLE_ID, stream.id)
             self.list_chan.addItem(item)
         self.statusBar().showMessage(status)
@@ -577,6 +1084,8 @@ class MainWindow(QMainWindow):
         self._config.state.last_stream_id = stream.id
         if stream.category_id:
             self._config.state.last_category_id = stream.category_id
+        self._record_recent(stream)
+        self._fetch_now_playing(stream)
 
     # ------------------------------------------------------------------ #
     # Favorites (right-click a channel)
@@ -614,7 +1123,8 @@ class MainWindow(QMainWindow):
             self._show_favorites()
 
     def _fav_label(self) -> str:
-        return f"★ Favorites ({len(self._favorites)})"
+        # The list item carries the star ICON; the text stays emoji-free.
+        return f"Favorites ({len(self._favorites)})"
 
     def _update_fav_category_label(self) -> None:
         if self.list_cat.count() and self.list_cat.item(0).data(_ROLE_ID) == _FAV_CAT:
@@ -647,35 +1157,74 @@ class MainWindow(QMainWindow):
         }
 
     # ------------------------------------------------------------------ #
-    # Native title bar dark mode (we kept the OS title bar)
+    # Frameless window chrome: drag, maximize/restore, edge resize
     # ------------------------------------------------------------------ #
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        # Re-applied on every show so it survives the window-handle recreation
-        # that PiP's frameless/always-on-top toggle causes.
-        self._apply_dark_titlebar()
+    def _toggle_maximize(self) -> None:
+        if self._is_win_maximized:
+            self._is_win_maximized = False
+            self._titlebar.set_maximized(False)
+            if self._pre_maximize_geometry is not None:
+                self.setGeometry(self._pre_maximize_geometry)
+        else:
+            self._pre_maximize_geometry = self.geometry()
+            self._enter_maximized()
 
-    def _apply_dark_titlebar(self) -> None:
+    def _enter_maximized(self) -> None:
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.availableGeometry())
+        self._is_win_maximized = True
+        self._titlebar.set_maximized(True)
+
+    def _on_titlebar_drag(self) -> None:
+        if self._is_win_maximized:
+            self._toggle_maximize()  # restore first so the window follows the cursor
+        self._native_move()
+
+    def _native_move(self) -> bool:
+        """Drag the whole window via the OS move-loop (see VideoContainer's
+        identical PiP-drag trick for why: smooth, and lets Aero Snap work)."""
         if not sys.platform.startswith("win"):
-            return
+            return False
         try:
             import ctypes
 
             hwnd = int(self.winId())
-            value = ctypes.c_int(1)
-            dwmapi = ctypes.windll.dwmapi
-            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win10 20H1+/11); 19 on older.
-            if dwmapi.DwmSetWindowAttribute(
-                hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
-            ) != 0:
-                dwmapi.DwmSetWindowAttribute(
-                    hwnd, 19, ctypes.byref(value), ctypes.sizeof(value)
-                )
-            # Nudge the non-client area to repaint with the new attribute.
-            swp = 0x0001 | 0x0002 | 0x0004 | 0x0020  # NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
-            ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, swp)
-        except Exception:  # pragma: no cover - cosmetic, non-fatal
-            log.debug("Could not apply dark title bar", exc_info=True)
+            user32 = ctypes.windll.user32
+            user32.ReleaseCapture()
+            user32.SendMessageW(hwnd, 0x00A1, 0x0002, 0)  # WM_NCLBUTTONDOWN/HTCAPTION
+        except Exception:  # pragma: no cover - defensive
+            log.debug("Native window move failed.", exc_info=True)
+            return False
+        return True
+
+    def _layout_edge_grips(self) -> None:
+        """Position the thin border-resize grips (see _WindowGrip below) —
+        the frameless window has no OS-drawn frame to grab for resizing."""
+        t, c = 6, 14  # edge thickness / corner size
+        w, h = self.width(), self.height()
+        mid_w, mid_h = max(0, w - 2 * c), max(0, h - 2 * c)
+        geos = {
+            "top": (c, 0, mid_w, t),
+            "bottom": (c, h - t, mid_w, t),
+            "left": (0, c, t, mid_h),
+            "right": (w - t, c, t, mid_h),
+            "topleft": (0, 0, c, c),
+            "topright": (w - c, 0, c, c),
+            "bottomleft": (0, h - c, c, c),
+            "bottomright": (w - c, h - c, c, c),
+        }
+        # PiP has its own aspect-locked resize handles (video_container.py);
+        # the free-resize window grips would fight with them.
+        visible = not self._is_fullscreen and not self._is_win_maximized and not self._is_pip
+        for key, grip in self._edge_grips.items():
+            grip.setGeometry(*geos[key])
+            grip.setVisible(visible)
+            grip.raise_()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        self._layout_edge_grips()
 
     def _apply_channel_filter(self, *_args) -> None:
         text = self.ed_filter.text().strip().lower()
@@ -757,10 +1306,14 @@ class MainWindow(QMainWindow):
     def _on_hwdec_ok(self, name: str) -> None:
         self._status_decode.setText(f"decode: {name} (HW)")
         self._status_decode.setStyleSheet("color: #2faa55; font-weight: 600;")
+        self._decoder_text, self._decoder_hw = f"{name} (HW)", True
+        self._home.set_decoder(self._decoder_text, True)
 
     def _on_hwdec_warning(self, message: str) -> None:
         self._status_decode.setText("decode: SOFTWARE ⚠")
         self._status_decode.setStyleSheet("color: #d05050; font-weight: 700;")
+        self._decoder_text, self._decoder_hw = "Software", False
+        self._home.set_decoder(self._decoder_text, False)
         log.warning(message)
 
     # ------------------------------------------------------------------ #
@@ -841,13 +1394,15 @@ class MainWindow(QMainWindow):
         if on and self._is_pip:
             self._set_pip(False)
         if on:
-            self._stack.setCurrentWidget(self._player_page)
+            self._home.show_live()
         self._is_fullscreen = on
-        self._header.setVisible(not on)
+        self._titlebar.setVisible(not on)
         self.statusBar().setVisible(not on)
+        self._home.set_chrome_visible(not on)
         self.left_panel.setVisible(not on)
         self.video_container.set_fullscreen(on)
         self._set_chrome_compact(on)
+        self._layout_edge_grips()
         if on:
             self.showFullScreen()
             self.video_container.setFocus()
@@ -866,18 +1421,22 @@ class MainWindow(QMainWindow):
         if on and self._is_fullscreen:
             self._set_fullscreen(False)
         if on:
-            self._stack.setCurrentWidget(self._player_page)
+            self._home.show_live()
         self._is_pip = on
         self._set_chrome_compact(on)
+        # PiP has its own aspect-locked resize handles (video_container.py);
+        # the free-resize window grips would fight with them.
+        for grip in self._edge_grips.values():
+            grip.setVisible(not on)
 
         if on:
             # Remember how to restore (incl. whether the app was maximized).
-            self._pre_pip_maximized = self.isMaximized()
+            self._pre_pip_maximized = self._is_win_maximized
             self._pre_pip_geometry = self.normalGeometry()
-            self._header.setVisible(False)
+            self._titlebar.setVisible(False)
             self.statusBar().setVisible(False)
+            self._home.set_chrome_visible(False)
             self.left_panel.setVisible(False)
-            self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.video_container.set_pip(True)
             # Small 16:9-ish window anchored bottom-right of the screen.
@@ -896,19 +1455,21 @@ class MainWindow(QMainWindow):
                 rect = QRect(0, 0, width, height)
             # Clear maximized/fullscreen state FIRST, otherwise setGeometry is
             # ignored and the frameless window stays (almost) full-screen.
+            self._is_win_maximized = False
             self.setWindowState(Qt.WindowState.WindowNoState)
             self.show()  # re-show is required after changing window flags
             self.setGeometry(rect)  # applied after show() so it actually sticks
             self.video_container.setFocus()
         else:
             self.video_container.set_pip(False)
-            self.setWindowFlag(Qt.WindowType.FramelessWindowHint, False)
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
-            self._header.setVisible(True)
+            self._titlebar.setVisible(True)
             self.statusBar().setVisible(True)
+            self._home.set_chrome_visible(True)
             self.left_panel.setVisible(True)
             if self._pre_pip_maximized:
-                self.showMaximized()  # back to the maximized app
+                self.show()
+                self._enter_maximized()
             else:
                 self.show()
                 if self._pre_pip_geometry is not None:
