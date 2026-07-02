@@ -24,8 +24,8 @@ from PySide6.QtGui import (
 from . import theme
 from .textfmt import hue_for, initials
 
-_DEFAULT = "#8a99b3"
-_NAV = "#aeb9cc"  # sidebar glyph tint (reads on both idle + active rows)
+_DEFAULT = theme.TEXT_DIM
+_NAV = theme.TEXT_DIM  # sidebar glyph tint (reads on both idle + active rows)
 
 
 def _canvas(size: int) -> tuple[QPixmap, QPainter]:
@@ -77,7 +77,7 @@ def channel_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     return QIcon(pm)
 
 
-def favorite_icon(color: str = "#ffcf4d", size: int = 32) -> QIcon:
+def favorite_icon(color: str = theme.GOLD, size: int = 32) -> QIcon:
     """A filled five-point star for the Favorites category."""
     pm, p = _canvas(size)
     cx = cy = size / 2.0

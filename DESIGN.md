@@ -28,7 +28,9 @@ The single source of truth for how the app looks. **All** styling flows from
 | Group   | Token | Value | Use |
 |---------|-------|-------|-----|
 | Surface | `APP_BG` | `#0A0C14` | window / page background |
-|         | `SURFACE` | `#11131D` | sidebar, browser columns, inputs |
+|         | `SURFACE` | `#11131D` | sidebar, inputs |
+|         | `SURFACE_DEEP` | `#0D0F18` | darker-than-`SURFACE` tone — Live TV `#ChannelBrowser` column bg |
+|         | `PANEL` | `#0E1119` | card/panel background (e.g. behind `#LoginCard`) |
 |         | `CARD` | `#161A26` | cards, tiles, menus |
 |         | `RAISED` | `#1D2230` | hover / raised |
 | Accent  | `ACCENT` | `#7C6CFF` | primary violet |
@@ -38,23 +40,50 @@ The single source of truth for how the app looks. **All** styling flows from
 |         | `ACCENT_LINE` | `rgba(124,108,255,102)` | accent border (~40%) |
 | Text    | `TEXT_HI` `#F3F4FA` · `TEXT` `#C5CAD8` · `TEXT_DIM` `#868DA0` · `TEXT_FAINT` `#565D70` | | heading → disabled ramp |
 | Signal  | `LIVE` `#FF4D6D` · `OK` `#36D399` · `GOLD` `#E5B567` | | see rule 3 |
+|         | `LIVE_FILL` `rgba(255,77,109,46)` · `LIVE_LINE` `rgba(255,77,109,102)` | | LIVE-tint bg/border dedup — `LivePill`/`LiveChipRed`/`LiveChipRedFlat` family only, **not** the neutral `#LiveChip` |
 | Lines   | `BORDER` `rgba(255,255,255,20)` · `HAIRLINE` `rgba(255,255,255,14)` | | borders / dividers |
-| Gradient| `GRAD_ACCENT` (violet, L→R) · `GRAD_HERO` (deep violet, diagonal) | | buttons / hero |
+|         | `BORDER_STRONG` `rgba(255,255,255,26)` | | ~10% hairline for chrome floating over video/art (`NowPlayingCard`, `VideoGearBtn`, `OsdBar`, `LoginField`, etc.) |
+| Gradient| `GRAD_ACCENT` (violet, ~135deg diagonal) · `GRAD_HERO` (deep violet, diagonal) | | buttons / hero |
 
 **Radii:** controls 10 · cards/tiles 12–14 · hero/panels 16–20 · pills 999.
 **Spacing:** 8-based — 8 / 12 / 16 / 20 / 24 / 34.
 
 ## Active / selected convention
 
-- Nav items & list rows: **`ACCENT_FILL` background + 3px `ACCENT` left-rail.**
+- Nav items & list rows: **`ACCENT_FILL` background + a 3px `ACCENT` left-rail,
+  painted via `theme.draw_active_rail()`** (a short floating inset bar, not a
+  full-bleed QSS `border-left`) — see `theme.draw_active_rail` under Helpers.
 - Cards / tiles / inputs: **1px `ACCENT_LINE` (or `ACCENT`) border.**
-- Primary button: **`GRAD_ACCENT` fill, white text** (`HeroResume`, default buttons).
+- Primary button: **`GRAD_ACCENT` fill, white text** (`HeroResume`, default
+  buttons). `QPushButton#HeroResume` supports a `size` dynamic property —
+  default padding 14×30, `[size="detail"]` 13×30 (`MovieDetail`'s Play),
+  `[size="series"]` 12×26 (`SeriesDetail`'s Resume) — remember
+  `style().unpolish()`/`.polish()` after `setProperty()`.
 
 ## Helpers
 
 - `theme.apply_theme(app)` — loads fonts, sets base font, applies `STYLESHEET`.
 - `theme.mono(size=12, weight=Medium)` → QFont for numerics.
 - `theme.add_shadow(widget, blur=40, y=14, alpha=150)` → soft drop-shadow.
+- `theme.add_glow(widget, color, blur=10, alpha=200)` → symmetric colored halo
+  (`QGraphicsDropShadowEffect`, no offset) — e.g. the violet ring around a
+  checked `AccentSwatch` in Settings > Appearance.
+- `theme.track(widget_or_font, px)` → applies real letter-spacing
+  (`QFont.setLetterSpacing(AbsoluteSpacing, px)`), since QSS `letter-spacing`
+  is a silent no-op in Qt. Pass a `QLabel`/`QWidget` to mutate its font in
+  place (also returns the `QFont`), or a `QFont` to get a spaced copy back.
+- `theme.FocusGlow(widget, color=ACCENT, blur=9, alpha=90)` — install on a
+  `QLineEdit` for a soft ~3px accent halo on focus (design's
+  `box-shadow: 0 0 0 3px rgba(124,108,255,.14)`), removed on blur. Keep a
+  reference (`self._glow = theme.FocusGlow(ed)`) so it isn't garbage
+  collected.
+- `theme.draw_active_rail(painter, rect, color=ACCENT, width=3, inset=8)` —
+  call from a selected/checked item's `paintEvent` to paint the design's
+  floating inset selection rail (a short rounded bar, inset ~8px top/bottom)
+  instead of a QSS `border-left`. Used by `_NavButton` (sidebar) and
+  `_ChannelRow` (Live TV). The QSS `:checked`/`[selected="true"]` rules for
+  both keep `border-left: 3px solid transparent` purely to reserve the same
+  layout space — the rail itself is painted, not styled.
 - `theme.OSD_STYLE` — scoped stylesheet for the video OSD bar only.
 - `theme.GRAD_ACCENT`, `theme.GRAD_HERO` — gradient strings for `qlineargradient`.
 
@@ -107,6 +136,28 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   make `show_live()` emit that signal too**, or the two handlers recurse into
   each other (this crashed the app once, silently, no Python traceback — it's
   a Qt signal feedback loop, not a catchable exception).
+  **Channel browser column (flat, no card/splitter):** `#ChannelBrowser`
+  (`SURFACE_DEEP` bg, no radius, 1px right `BORDER`, fixed 316px, still the
+  `self.left_panel` attribute for fullscreen/PiP `.setVisible()` toggles) sits
+  flush edge-to-edge against `video_container` in a zero-margin `QHBoxLayout`
+  — no `QSplitter`, no `#GlassPanel` card. Its header holds
+  `QPushButton#BrowserCatBtn` (current category name + `#BrowserCatCaret`
+  glyph) which opens a themed `QMenu` driving the same headless `list_cat`
+  (`QListWidget`, hidden, never laid out — just a data model +
+  `currentRow`/`_on_category_changed`) the visible list used to. Rows are a
+  custom `_ChannelRow` item widget (`QListWidget.setItemWidget`, native
+  `::item` chrome neutralized to transparent for this one list) — 38px
+  logo/initials block + `#ChannelRowName` + a lazily-filled
+  `#ChannelRowProgram` now-playing line, selection painted via
+  `theme.draw_active_rail()` in its own `paintEvent` (mirrors `_NavButton`).
+  Now-playing text is fetched only for on-screen rows (`_load_visible_epg`,
+  keyed by stream id, cached + in-flight-deduped) via the standard
+  `run_async` background-worker pattern — `get_short_epg` is read-only
+  metadata, safe alongside the account's one live stream connection, but
+  never call anything that could open a second stream connection from here.
+  There is no status bar any more (`_set_status()` just logs; the old
+  decode-color-coded `QStatusBar` readout is gone — `HomePage`'s Settings
+  decoder pill is the only decoder indicator left).
 - **Dashboard (Spotlight):** `#DashScroll`/`#DashContent`, full-bleed cinematic
   hero `#SpotHero` (painted) with `#SpotSearchPill`/`#SpotProfileChip` (floating
   bar), `#SpotEyebrow`+`#LivePill`, `#SpotLogo`+`#SpotTitle` (42px), `#SpotProgram`/
@@ -119,12 +170,26 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   `#TileCol`>`#BackdropTile` (+`TileNameLand`/`TileCaption` and `LiveChip`/`HdChip`/
   `UhdChip`) via `#RowScroll`/`#RowInner`; compact `#PlaylistCard`
   (`[active="true"]`, +`#PlaylistName`/`#PlaylistMeta`) + `#AddCardNew` at the
-  bottom; `#EmptyTitle`/`#EmptyHint`. (Aurora `#DashGreeting`/`#StatCard`/
-  `#HeroBillboard` rules remain in the sheet but the layout no longer uses them.)
+  bottom; `#EmptyTitle`/`#EmptyHint`. (`#StatCard`/`#StatLabel`/`#StatValue`
+  rules remain in the sheet for `_build_stats_row`, which still exists but
+  isn't called from `_build_dashboard` — dead code, not dead CSS. The old
+  Aurora-era `#DashTitle`/`#DashGreeting`/`#ProfileChip`/`#HeroCard`/
+  `#HeroEyebrow`/`#HeroTitle`/`#HeroMeta`/`#HeroLogo`/`#ChannelTile`/
+  `#TileLogo`/`#TileName`/`#TileMeta` selectors were removed from
+  `theme.STYLESHEET` entirely after confirming zero live `setObjectName()`
+  references — don't resurrect those names for new work.
+  `#HeroBillboard`/`#SoonBadge`/`#HeaderIconBtn` look similar but **are**
+  live (Spotlight hero / nav badge / back buttons) — verify with a repo grep
+  before assuming an unfamiliar objectName is dead.)
 - **Search/Settings:** `DashSearch`, `SearchResults`, `#SettingsCard`,
   `SettingsBtn`, `DangerBtn`.
-- **Player:** `#GlassPanel`, `#PanelHeader`, `#Filter`, list `::item:selected`,
-  **now-playing overlay** `#NowPlayingCard` (+`#NowPlayingLogo`/
+- **Player:** `#Filter`, list `::item:selected`. (`QFrame#GlassPanel` /
+  `QLabel#PanelHeader` rules still exist in `theme.STYLESHEET` but nothing
+  sets those objectNames any more since the Live TV column rebuild — see
+  above — leave the rules in place, they're harmless dead CSS, but don't
+  reuse them for new panels; `#SettingsCard` or a new semantic objectName is
+  the current convention.)
+  **Now-playing overlay** `#NowPlayingCard` (+`#NowPlayingLogo`/
   `#NowPlayingName`/`#NowPlayingProgram`/`#NowPlayingTime`/
   `#NowPlayingProgress`, plus a `#LiveChipRed` — see the LIVE-indicator note
   below, this is the *small* chip family, not `#LivePill`). Small floating
@@ -151,14 +216,24 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   without the animation property, so they must stay static.
 - **OSD (scoped, `OSD_STYLE`):** `#OsdBar`, `#DelayLabel`, `#OsdPrimary` (play/pause
   — violet gradient via `[playing="true"]`), slider sub-page. Buttons use drawn
-  glyphs via `icons.osd_icon(kind)` (play/pause/volume/mute/pip/fullscreen) —
-  **never emoji**. Sidebar/UI glyphs via `icons.nav_icon(kind)` (incl. `guide`,
-  `clock`). The gradient-block placeholder lives in `icons.placeholder_pixmap` /
-  `icons.paint_hue_block` (shared by tiles, hero, now-playing, future posters).
-  `theme.OSD_TEXT` (`#E6EAF4`) is the named token for that same near-white OSD
-  tone when a glyph needs to match it *outside* `OSD_STYLE`'s scope — e.g.
+  glyphs via `icons.osd_icon(kind)` (play/pause/volume/mute/pip/fullscreen/
+  skip_back/skip_forward) — **never emoji**. Sidebar/UI glyphs via
+  `icons.nav_icon(kind)` (incl. `guide`, `clock`). The gradient-block
+  placeholder lives in `icons.placeholder_pixmap` / `icons.paint_hue_block`
+  (shared by tiles, hero, now-playing, future posters). `theme.OSD_TEXT`
+  (`#E6EAF4`) is the named token for that same near-white OSD tone when a
+  glyph needs to match it *outside* `OSD_STYLE`'s scope — e.g.
   `#VideoGearBtn`'s floating settings icon over the video — so widget files
-  never repeat the literal.
+  never repeat the literal. Skip-back/skip-forward (38×38, radius 11, same
+  family as pip/fullscreen) flank play/pause in a tight 4px-spaced `play_row`
+  — Live TV has no seekable timeline, so they're previous/next-**channel**
+  shortcuts (mirroring the Up/Down zap hotkeys), not seek buttons. `OsdBar`
+  emits `skip_back_requested`/`skip_forward_requested`, re-exposed by
+  `VideoContainer` under the same names — **the owning window must connect
+  these to its zap method** (e.g.
+  `video_container.skip_back_requested.connect(lambda: self._zap(-1))`) the
+  same way it already connects `fullscreen_requested`/`pip_requested`, or the
+  buttons render but do nothing when clicked.
 - **Overlays:** `#ZapBanner`, `#ReconnectPanel`/`#ReconnectText`/`ReconnectRetry`,
   `#Toast`.
 - **TV Guide (`epg_guide.py`, custom-painted from tokens):** page header
@@ -213,8 +288,10 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   (`_BackdropTile`) has the same fix defensively, even though its 232px fixed
   card width makes the failure mode milder.
 - **Settings:** `#AccountCard` (+`#AccountName`/`#AccountMeta`), `#DecoderPill`
-  (`[hw]`), `AccentSwatch` (`[tone=…]`), `DensitySeg`, `#SettingsCard`,
-  `SettingsBtn`/`DangerBtn`.
+  (`[hw]`), `AccentSwatch` (`[tone=…]`) — checked swatch gets a white QSS ring
+  **plus** `theme.add_glow(swatch, theme.ACCENT)` toggled on/off per-swatch in
+  code (swapped, never stacked) for the design's soft violet halo — `DensitySeg`,
+  `#SettingsCard`, `SettingsBtn`/`DangerBtn`.
 - **Login (`login.py`, `ProfileDialog`):** frameless with its own inline
   `#TitleBar` strip (reuses the objectName/styling, but close-only — no
   min/max, since a fixed-size modal card has no use for either; the design's

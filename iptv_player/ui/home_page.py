@@ -631,6 +631,14 @@ class _NavButton(QPushButton):
         if self._badge is not None:
             self._badge.setVisible(not collapsed)
 
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.isChecked():
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            theme.draw_active_rail(painter, self.rect())
+            painter.end()
+
 
 class HomePage(QWidget):
     # profile / playlist
@@ -793,6 +801,7 @@ class HomePage(QWidget):
         self._ver_label = QLabel(f"v{version}")
         self._ver_label.setObjectName("SidebarVersion")
         self._ver_label.setFont(theme.mono(11, QFont.Weight.Medium))
+        theme.track(self._ver_label, 1)
         self._ver_label.setContentsMargins(11, 8, 11, 0)
         col.addWidget(self._ver_label)
 
@@ -1065,6 +1074,7 @@ class HomePage(QWidget):
         self._search_input = QLineEdit()
         self._search_input.setObjectName("DashSearch")
         self._search_input.setPlaceholderText("Search channels, categories, playlists…")
+        self._search_glow = theme.FocusGlow(self._search_input)
         self._search_input.addAction(
             nav_icon("search", theme.ACCENT_HI, 19), QLineEdit.ActionPosition.LeadingPosition
         )
@@ -1334,10 +1344,17 @@ class HomePage(QWidget):
             sw.setObjectName("AccentSwatch")
             sw.setProperty("tone", tone)
             sw.setCheckable(True)
-            sw.setChecked(index == 0)
             sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            # Checked swatch gets a soft violet glow on top of the QSS white
+            # ring (design's box-shadow: 0 0 0 2px #7C6CFF); swap it off the
+            # previously-checked swatch instead of stacking effects.
+            sw.toggled.connect(
+                lambda checked, b=sw: theme.add_glow(b, theme.ACCENT)
+                if checked else b.setGraphicsEffect(None)
+            )
             accent_group.addButton(sw)
             accent_row.addWidget(sw)
+            sw.setChecked(index == 0)
         apc.addWidget(_settings_row("Accent color", None, accent_wrap))
 
         density_wrap = QFrame()

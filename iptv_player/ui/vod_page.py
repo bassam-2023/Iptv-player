@@ -7,6 +7,7 @@ window does the read-only Xtream fetches (categories / streams / info) via worke
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
@@ -74,6 +75,22 @@ def _force_ltr(label: QLabel) -> QLabel:
         label.alignment() | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute
     )
     return label
+
+
+def _rich_wrap(text: str, line_height_pct: int) -> str:
+    """Wrap plain provider text in a rich-text paragraph carrying CSS
+    line-height — QLabel's plain word-wrap has no line-height concept, so
+    long-form copy (synopsis / episode plot) needs real rich text instead of
+    a bigger point size. Escapes the source text (provider plots can contain
+    ``&``/``<``/``>``) and pins ``direction:ltr; text-align:left`` alongside
+    the label-level AlignAbsolute + LTR fix (see ``_force_ltr``), since a
+    rich-text paragraph re-derives its own bidi base direction from the text
+    content and would otherwise re-open the same RTL-hugging bug on
+    Arabic/mixed provider plots."""
+    return (
+        f"<p style='margin:0; line-height:{line_height_pct}%; "
+        f"direction:ltr; text-align:left;'>{html.escape(text)}</p>"
+    )
 
 
 def _cover(pixmap: QPixmap, size: QSize) -> QPixmap:
@@ -317,7 +334,7 @@ class PosterCard(QFrame):
     def _quality_chip(self, p: QPainter) -> None:
         text = "4K" if self._quality == "4k" else "HD"
         color = theme.GOLD if self._quality == "4k" else theme.TEXT
-        p.setFont(theme.mono(9, QFont.Weight.Bold))
+        p.setFont(theme.track(theme.mono(9, QFont.Weight.Bold), 2))
         w = p.fontMetrics().horizontalAdvance(text) + 12
         rect = QRectF(POSTER_W - 9 - w, 9, w, 17)
         path = QPainterPath()
@@ -349,7 +366,7 @@ class PosterCard(QFrame):
 
     def _progress_bar(self, p: QPainter) -> None:
         track = QRectF(0, POSTER_H - 4, POSTER_W, 4)
-        p.fillRect(track, _tinted(theme.TEXT_HI, 51))
+        p.fillRect(track, _tinted(theme.WHITE, 51))
         fill = QRectF(0, POSTER_H - 4, POSTER_W * max(0.0, min(1.0, self._progress)), 4)
         p.fillRect(fill, QColor(theme.ACCENT))
 
@@ -404,12 +421,14 @@ class _FeaturedBanner(QFrame):
         self._eyebrow.setObjectName("FeaturedEyebrow")
         self._eyebrow.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._eyebrow.setAlignment(_left)
+        theme.track(self._eyebrow, 2)
         self._title = QLabel("")
         self._title.setObjectName("FeaturedTitle")
         self._title.setWordWrap(True)
         self._title.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._title.setAlignment(_left)
         self._title.setMaximumWidth(560)
+        theme.track(self._title, -0.8)
         # Meta row: star+rating / year / genre as separate segments (mixed
         # mono/plain fonts+colors, see ``_meta_label``) rather than one baked
         # string — matches the design's inline flex-span composition.
@@ -723,10 +742,10 @@ def _avatar_pixmap(text: str, size: int) -> QPixmap:
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     rect = QRectF(0.5, 0.5, size - 1, size - 1)
     grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    grad.setColorAt(0.0, QColor(theme.RAISED))
+    grad.setColorAt(0.0, QColor(theme.TOGGLE_OFF))
     grad.setColorAt(1.0, QColor(theme.CARD))
     p.setBrush(QBrush(grad))
-    p.setPen(QPen(_tinted(theme.TEXT_HI, 26), 1))
+    p.setPen(QPen(_tinted(theme.WHITE, 26), 1))
     p.drawEllipse(rect)
     font = QFont(theme.UI_FONT, max(9, int(size * 0.3)))
     font.setWeight(QFont.Weight.Bold)
@@ -771,6 +790,7 @@ class MovieDetail(QWidget):
         self._title.setObjectName("DetailTitle")
         self._title.setWordWrap(True)
         _force_ltr(self._title)
+        theme.track(self._title, -1.2)
         # Meta row: star+rating / year / runtime as separate segments (mixed
         # mono/plain fonts+colors, see ``_meta_label``) plus the quality chip
         # — matches the design's inline flex-span composition rather than one
@@ -788,6 +808,7 @@ class MovieDetail(QWidget):
         self._synopsis = QLabel("")
         self._synopsis.setObjectName("DetailSynopsis")
         self._synopsis.setWordWrap(True)
+        self._synopsis.setTextFormat(Qt.TextFormat.RichText)
         self._synopsis.setMaximumWidth(620)  # design's maxWidth — forces wrap
         _force_ltr(self._synopsis)
 
@@ -796,6 +817,12 @@ class MovieDetail(QWidget):
         play.setIcon(osd_icon("play", theme.WHITE, 15))
         play.setCursor(Qt.CursorShape.PointingHandCursor)
         play.clicked.connect(lambda: self._movie and self.play_requested.emit(self._movie))
+        # Movie-detail Play button opts into the slightly tighter [size="detail"]
+        # HeroResume padding (13x30) — distinct from the default 14x30 used by
+        # the Aurora hero / login screens, which must NOT get this property.
+        play.setProperty("size", "detail")
+        play.style().unpolish(play)
+        play.style().polish(play)
         trailer = QPushButton("  Trailer")
         trailer.setObjectName("HeroSecondary")
         trailer.setIcon(nav_icon("film_strip", theme.TEXT_HI, 15))
@@ -902,8 +929,11 @@ class MovieDetail(QWidget):
         )
         self._fill_genres(gen)
         self._synopsis.setText(
-            clean_name(details.get("plot") or details.get("description") or "")
-            or "No synopsis available."
+            _rich_wrap(
+                clean_name(details.get("plot") or details.get("description") or "")
+                or "No synopsis available.",
+                160,
+            )
         )
         self._poster.setPixmap(
             placeholder_pixmap(movie.name, QSize(190, 284), 14, 40)
@@ -1086,7 +1116,7 @@ class _Thumb(QWidget):
         cx, cy = self.width() / 2, self.height() / 2
         circle = QRectF(cx - 17, cy - 17, 34, 34)
         p.setBrush(_tinted(theme.APP_BG, 140))
-        p.setPen(QPen(_tinted(theme.TEXT_HI, 76), 1))
+        p.setPen(QPen(_tinted(theme.WHITE, 76), 1))
         p.drawEllipse(circle)
         p.setBrush(QColor(theme.WHITE))
         p.setPen(Qt.PenStyle.NoPen)
@@ -1147,10 +1177,12 @@ class _EpisodeRow(QFrame):
             resume.setFont(theme.mono(10, QFont.Weight.DemiBold))
             title_row.addWidget(resume)
         title_row.addStretch(1)
-        plot = QLabel(_elide(clean_name(episode.plot or ""), 160))
+        plot = QLabel()
         plot.setObjectName("EpisodePlot")
         plot.setWordWrap(True)
+        plot.setTextFormat(Qt.TextFormat.RichText)
         plot.setMaximumWidth(660)  # design's maxWidth — forces wrap
+        plot.setText(_rich_wrap(_elide(clean_name(episode.plot or ""), 160), 155))
         _force_ltr(plot)
         col = QVBoxLayout()
         col.setSpacing(5)
@@ -1199,10 +1231,12 @@ class SeriesDetail(QWidget):
         eyebrow = QLabel("SERIES")
         eyebrow.setObjectName("FeaturedEyebrow")
         _force_ltr(eyebrow)
+        theme.track(eyebrow, 2)
         self._title = QLabel("")
         self._title.setObjectName("DetailTitle")
         self._title.setWordWrap(True)
         _force_ltr(self._title)
+        theme.track(self._title, -1.2)
         # Meta row: star+rating / year / "N seasons" / genres as separate
         # segments (mixed mono/plain fonts+colors, see ``_meta_label``)
         # instead of one baked string — matches the design's inline flex-span
@@ -1214,6 +1248,7 @@ class SeriesDetail(QWidget):
         self._synopsis = QLabel("")
         self._synopsis.setObjectName("DetailSynopsis")
         self._synopsis.setWordWrap(True)
+        self._synopsis.setTextFormat(Qt.TextFormat.RichText)
         self._synopsis.setMaximumWidth(680)  # design's maxWidth — forces wrap
         _force_ltr(self._synopsis)
         self._resume = QPushButton("  Resume")
@@ -1221,6 +1256,12 @@ class SeriesDetail(QWidget):
         self._resume.setIcon(osd_icon("play", theme.WHITE, 14))
         self._resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self._resume.clicked.connect(self._resume_clicked)
+        # Series-detail Resume button opts into the tighter [size="series"]
+        # HeroResume padding (12x26) — distinct from the default 14x30 used by
+        # the Aurora hero / login screens, which must NOT get this property.
+        self._resume.setProperty("size", "series")
+        self._resume.style().unpolish(self._resume)
+        self._resume.style().polish(self._resume)
         mylist = QPushButton("  My List")
         mylist.setObjectName("HeroSecondary")
         mylist.setIcon(nav_icon("plus", theme.TEXT_HI, 15))
@@ -1310,13 +1351,16 @@ class SeriesDetail(QWidget):
             f"  Resume S{target.season} · E{target.episode}" if target is not None else "  Resume"
         )
         self._synopsis.setText(
-            clean_name(
-                details.get("plot")
-                or details.get("description")
-                or getattr(series, "plot", None)
-                or ""
+            _rich_wrap(
+                clean_name(
+                    details.get("plot")
+                    or details.get("description")
+                    or getattr(series, "plot", None)
+                    or ""
+                )
+                or "No synopsis available.",
+                160,
             )
-            or "No synopsis available."
         )
         self._poster.setPixmap(placeholder_pixmap(series.name, QSize(176, 258), 14, 38))
         if getattr(series, "icon", None) and self._loader:

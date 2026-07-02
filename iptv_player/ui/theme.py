@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, QPropertyAnimation
+from PySide6.QtCore import Qt, QEvent, QObject, QPropertyAnimation, QRectF
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,9 +36,11 @@ from PySide6.QtWidgets import (
 # --------------------------------------------------------------------------- #
 # Surfaces (near-black, faint violet undertone)
 APP_BG   = "#0A0C14"   # window / page background
-SURFACE  = "#11131D"   # sidebar, channel browser, inputs
+SURFACE  = "#11131D"   # sidebar, inputs
+SURFACE_DEEP = "#0D0F18"  # darker-than-SURFACE tone; Live TV channel-browser column bg
 CARD     = "#161A26"   # cards, channel tiles, menus
 RAISED   = "#1D2230"   # hover / raised surface
+PANEL    = "#0E1119"   # card/panel background (e.g. behind the login card)
 
 # Accent — violet
 ACCENT      = "#7C6CFF"  # primary
@@ -54,6 +56,8 @@ TEXT_FAINT = "#565D70"   # tertiary / disabled
 # Signal colours
 LIVE = "#FF4D6D"  # on-air / live dot
 LIVE_HI = "#FF8298"  # readable text/icon tint on a LIVE-tinted chip/panel
+LIVE_FILL = "rgba(255,77,109,46)"   # ~18% LIVE tint (LivePill / LiveChipRed family)
+LIVE_LINE = "rgba(255,77,109,102)"  # ~40% LIVE border (LiveChipRed family)
 OK   = "#36D399"  # HD / connected / active status
 GOLD = "#E5B567"  # 4K badge
 ON_OK   = "#052016"  # readable text on an OK (green) chip
@@ -68,6 +72,7 @@ WIN_BTN_HI = "#9aa0b0"  # close glyph
 
 # Lines & tints  (Qt rgba alpha is 0-255)
 BORDER      = "rgba(255,255,255,20)"    # ~8%  hairline border
+BORDER_STRONG = "rgba(255,255,255,26)"  # ~10% hairline border (floating-over-video chrome)
 HAIRLINE    = "rgba(255,255,255,14)"    # ~5%  divider
 WHITE_HOVER = "rgba(255,255,255,16)"    # ~6%  neutral hover
 ACCENT_FILL = "rgba(124,108,255,36)"    # ~14% accent tint (selected/checked)
@@ -77,8 +82,8 @@ ACCENT_HOVER = "rgba(124,108,255,60)"   # button hover fill
 # Gradients
 GRAD_HERO   = ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "
                "stop:0 #1C1A40, stop:0.55 #15162A, stop:1 #121420)")
-GRAD_ACCENT = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-               "stop:0 #8B7BFF, stop:1 #6A57F5)")
+GRAD_ACCENT = ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+               "stop:0 #8B7BFF, stop:1 #6A57F5)")  # ~135deg diagonal (CSS linear-gradient(135deg, ...))
 
 # Type family names — overwritten by _load_fonts() at apply time.
 UI_FONT = "Segoe UI"
@@ -126,6 +131,35 @@ def add_shadow(widget: QWidget, blur: int = 40, y: int = 14, alpha: int = 150) -
     widget.setGraphicsEffect(effect)
 
 
+def add_glow(widget: QWidget, color: str, blur: int = 10, alpha: int = 200) -> None:
+    """Symmetric colored halo (QGraphicsDropShadowEffect with no offset), e.g.
+    the violet ring around a selected Settings > Appearance accent swatch."""
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setBlurRadius(blur)
+    effect.setXOffset(0)
+    effect.setYOffset(0)
+    c = QColor(color)
+    c.setAlpha(alpha)
+    effect.setColor(c)
+    widget.setGraphicsEffect(effect)
+
+
+def track(widget_or_font: QWidget | QFont, px: float) -> QFont:
+    """Apply absolute letter-spacing (Qt Style Sheets silently ignore CSS
+    letter-spacing). Pass a QLabel/QWidget to set+apply its font in place, or
+    a QFont to get back a spaced copy. Mirrors the manual
+    QFont.setLetterSpacing(AbsoluteSpacing, ...) calls already used in
+    home_page.py."""
+    if isinstance(widget_or_font, QFont):
+        f = QFont(widget_or_font)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, px)
+        return f
+    f = widget_or_font.font()
+    f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, px)
+    widget_or_font.setFont(f)
+    return f
+
+
 class LiveDot(QWidget):
     """A small filled circle that pulses opacity on a loop — the design's
     ``@keyframes livepulse`` (2s, opacity 1 -> .35 -> 1), used only on the
@@ -157,6 +191,42 @@ class LiveDot(QWidget):
         p.end()
 
 
+class FocusGlow(QObject):
+    """Border-hugging accent glow for text inputs on focus (design's
+    ``box-shadow: 0 0 0 3px rgba(124,108,255,.14)`` on top of the existing 1px
+    border-color swap, which QSS can't express). Install once and keep it
+    alive: ``self._glow = theme.FocusGlow(my_line_edit)``."""
+
+    def __init__(self, widget: QWidget, color: str = ACCENT, blur: int = 9, alpha: int = 90) -> None:
+        super().__init__(widget)
+        self._widget = widget
+        self._color = color
+        self._blur = blur
+        self._alpha = alpha
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self._widget:
+            if event.type() == QEvent.Type.FocusIn:
+                add_glow(self._widget, self._color, blur=self._blur, alpha=self._alpha)
+            elif event.type() == QEvent.Type.FocusOut:
+                self._widget.setGraphicsEffect(None)
+        return False
+
+
+def draw_active_rail(painter: QPainter, rect, color: str = ACCENT, width: int = 3, inset: int = 8) -> None:
+    """Paint the design's floating inset selection rail (a short rounded bar,
+    not a full-bleed border) along the left edge of ``rect``. Call from a
+    selected/checked item's paintEvent instead of a QSS ``border-left``."""
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    bar = QRectF(rect.left(), rect.top() + inset, width, rect.height() - 2 * inset)
+    painter.drawRoundedRect(bar, width / 2, width / 2)
+    painter.restore()
+
+
 # --------------------------------------------------------------------------- #
 #  Global stylesheet (objectNames match the existing UI — true drop-in)
 # --------------------------------------------------------------------------- #
@@ -164,18 +234,6 @@ STYLESHEET = f"""
 QMainWindow, QDialog {{ background: {APP_BG}; }}
 #Root, #HomePage {{ background: {APP_BG}; }}
 QWidget {{ color: {TEXT}; }}
-
-/* Player columns (was frosted glass -> now a solid raised card) */
-QFrame#GlassPanel {{
-    background: {SURFACE};
-    border: 1px solid {BORDER};
-    border-radius: 16px;
-}}
-QLabel#PanelHeader {{
-    color: {TEXT_FAINT};
-    font-size: 11px; font-weight: 700; letter-spacing: 2px;
-    padding: 2px 6px 6px 8px; background: transparent;
-}}
 
 /* Channel / category lists */
 QListWidget {{ background: transparent; border: none; outline: 0; padding: 2px; }}
@@ -189,6 +247,39 @@ QListWidget::item:selected {{
     border-left: 3px solid {ACCENT};
     color: {TEXT_HI};
 }}
+
+/* ====================================================================== */
+/*  Live TV channel browser (flat column; rail painted via                */
+/*  draw_active_rail(), not QSS border-left — see theme.py docstring)     */
+/* ====================================================================== */
+#ChannelBrowser {{
+    background: {SURFACE_DEEP}; border: none; border-right: 1px solid {BORDER};
+    border-radius: 0;
+}}
+QPushButton#BrowserCatBtn {{
+    color: {TEXT_HI}; background: transparent; border: none; text-align: left;
+    font-size: 17px; font-weight: 700; padding: 4px 2px; min-width: 0; border-radius: 8px;
+}}
+QPushButton#BrowserCatBtn:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; }}
+#BrowserCatCaret {{ color: {TEXT_DIM}; background: transparent; }}
+/* Custom rich channel-row item widget (logo + name + programme + live dot),
+   used inside the existing QListWidget in place of QListWidget::item. The
+   3px transparent border-left reserves the design's floating inset-rail
+   slot — draw_active_rail() paints the actual bar on top when selected, so
+   this stays 0-visual-effect and never doubles up with the paint helper. */
+#ChannelRow {{
+    background: transparent; border-radius: 11px; padding: 9px 11px;
+    border-left: 3px solid transparent;
+}}
+#ChannelRow:hover {{ background: {WHITE_HOVER}; }}
+#ChannelRow[selected="true"] {{
+    background: {ACCENT_FILL};
+    border-top: 1px solid {ACCENT_LINE}; border-right: 1px solid {ACCENT_LINE};
+    border-bottom: 1px solid {ACCENT_LINE};
+}}
+#ChannelRowName {{ color: {TEXT}; font-size: 13.5px; font-weight: 600; background: transparent; }}
+#ChannelRow[selected="true"] #ChannelRowName {{ color: {TEXT_HI}; }}
+#ChannelRowProgram {{ color: {TEXT_DIM}; font-size: 11.5px; font-weight: 500; background: transparent; }}
 
 /* Filter box */
 QLineEdit#Filter {{
@@ -298,10 +389,10 @@ QPushButton#WinClose:hover {{ background: rgba(255,77,109,230); }}
    floating-over-video cluster reads as one consistent hairline weight. */
 #NowPlayingCard {{
     background: rgba(13,15,24,168);
-    border: 1px solid rgba(255,255,255,26); border-radius: 14px;
+    border: 1px solid {BORDER_STRONG}; border-radius: 14px;
 }}
 #NowPlayingLogo {{
-    background: {SURFACE}; border: 1px solid rgba(255,255,255,26); border-radius: 10px;
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 10px;
 }}
 #NowPlayingName {{ color: {TEXT_HI}; font-size: 16px; font-weight: 700; }}
 #NowPlayingProgram {{ color: {TEXT}; font-size: 12.5px; font-weight: 500; }}
@@ -309,12 +400,12 @@ QPushButton#WinClose:hover {{ background: rgba(255,77,109,230); }}
 QProgressBar#NowPlayingProgress {{
     background: rgba(255,255,255,18); border: none; border-radius: 1px; max-height: 3px;
 }}
-QProgressBar#NowPlayingProgress::chunk {{ background: {GRAD_ACCENT}; border-radius: 1px; }}
+QProgressBar#NowPlayingProgress::chunk {{ background: {ACCENT_HI}; border-radius: 1px; }}
 
 /* Floating utility button, top-right of the video (reload / HLS toggle) —
    same literal border as #NowPlayingCard/#OsdBar, see comment above. */
 QPushButton#VideoGearBtn {{
-    background: rgba(13,15,24,153); border: 1px solid rgba(255,255,255,26);
+    background: rgba(13,15,24,153); border: 1px solid {BORDER_STRONG};
     border-radius: 11px; min-width: 0; padding: 0;
 }}
 QPushButton#VideoGearBtn:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_LINE}; }}
@@ -323,8 +414,8 @@ QPushButton#VideoGearBtn:hover {{ background: {ACCENT_HOVER}; border-color: {ACC
 #EpgScroll {{ background: {APP_BG}; border: none; }}
 #EpgRuler, #EpgChannelCol, #EpgGrid {{ background: {APP_BG}; }}
 #EpgCorner {{
-    background: {SURFACE}; color: {TEXT_FAINT};
-    border-right: 1px solid {BORDER}; border-bottom: 1px solid {BORDER};
+    background: transparent; color: {TEXT_FAINT};
+    border: none;
     font-size: 10px; font-weight: 700; letter-spacing: 1px;
 }}
 #EpgTitle {{ color: {TEXT_HI}; font-size: 24px; font-weight: 800; letter-spacing: -0.4px; }}
@@ -387,7 +478,7 @@ QPushButton#GenreChip:checked {{ color: #0A0C14; background: {ACCENT_HI}; border
 #CastName {{ color: {TEXT_HI}; font-size: 13px; font-weight: 600; }}
 #CastRole {{ color: {TEXT_DIM}; font-size: 11.5px; font-weight: 500; }}
 QPushButton#DetailIconBtn {{
-    background: rgba(255,255,255,26); border: 1px solid rgba(255,255,255,41);
+    background: {BORDER_STRONG}; border: 1px solid rgba(255,255,255,41);
     border-radius: 12px; min-width: 0; padding: 0;
 }}
 QPushButton#DetailIconBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAISED}; }}
@@ -426,9 +517,14 @@ QPushButton#NavButton {{
 QPushButton#NavButton:hover {{ background: {WHITE_HOVER}; color: {TEXT_HI}; }}
 QPushButton#NavButton:checked {{
     background: {ACCENT_FILL}; color: {TEXT_HI}; font-weight: 700;
-    border-left: 3px solid {ACCENT};
+    border-left: 3px solid transparent;
 }}
 QPushButton#NavButton:disabled {{ color: {TEXT_FAINT}; }}
+/* NavButton's checked-state rail is now painted by draw_active_rail() (the
+   design's floating inset bar, not a full-bleed border) — the border-left
+   above stays transparent purely to reserve layout space so callers can
+   call draw_active_rail() from NavButton.paintEvent() without a text
+   reflow. See draw_active_rail() docstring. */
 QLabel#SoonBadge {{
     color: {ACCENT_HI}; background: {ACCENT_FILL};
     border: 1px solid {ACCENT_LINE}; border-radius: 7px;
@@ -450,8 +546,6 @@ QPushButton#SidebarCollapse:hover {{ color: {TEXT_HI}; }}
 #DashScroll {{ background: {APP_BG}; border: none; }}
 #DashContent {{ background: {APP_BG}; }}
 #DashScroll > QWidget {{ background: {APP_BG}; }}
-#DashTitle {{ color: {TEXT_HI}; font-size: 28px; font-weight: 800; }}
-#DashGreeting {{ color: {TEXT_HI}; font-size: 30px; font-weight: 800; }}
 #DashSubtitle {{ color: {TEXT_DIM}; font-size: 14px; }}
 #SectionTitle {{ color: {TEXT_HI}; font-size: 18px; font-weight: 700; }}
 #PageTitle {{ color: {TEXT_HI}; font-size: 24px; font-weight: 800; }}
@@ -461,34 +555,21 @@ QPushButton#SidebarCollapse:hover {{ color: {TEXT_HI}; }}
 #StatCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px; }}
 #StatLabel {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 #StatValue {{ color: {TEXT_HI}; }}
-#ProfileChip {{
-    color: {TEXT_HI}; background: {CARD}; border: 1px solid {BORDER};
-    border-radius: 11px; padding: 7px 14px; font-size: 13px; font-weight: 600;
-}}
 QPushButton#HeaderIconBtn {{
     color: {TEXT_HI}; background: {CARD}; border: 1px solid {BORDER};
     border-radius: 11px; padding: 9px 13px; font-size: 14px; font-weight: 600; min-width: 0;
 }}
 QPushButton#HeaderIconBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAISED}; }}
 
-/* Continue-watching hero (violet gradient; add_shadow() in code) */
-#HeroCard {{
-    background: {GRAD_HERO};
-    border: 1px solid {ACCENT_LINE};
-    border-radius: 20px;
-}}
-#HeroEyebrow {{ color: {ACCENT_HI}; font-size: 11px; font-weight: 800; letter-spacing: 2px; }}
-#HeroTitle {{ color: {TEXT_HI}; font-size: 32px; font-weight: 800; }}
-#HeroMeta {{ color: {TEXT_DIM}; font-size: 13px; }}
-#HeroLogo {{
-    background: rgba(255,255,255,10); border: 1px solid {BORDER}; border-radius: 16px;
-}}
+/* Primary violet-gradient CTA (hero/login/detail Play-Resume buttons) */
 QPushButton#HeroResume {{
     color: #ffffff; background: {GRAD_ACCENT};
     border: none; border-radius: 12px;
     padding: 14px 30px; font-size: 15px; font-weight: 700;
 }}
 QPushButton#HeroResume:hover {{ background: {ACCENT_HI}; }}
+QPushButton#HeroResume[size="detail"] {{ padding: 13px 30px; }}
+QPushButton#HeroResume[size="series"] {{ padding: 12px 26px; }}
 
 /* Cards (playlists) + add-card */
 #Card {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px; }}
@@ -508,13 +589,6 @@ QPushButton#CardEdit {{
     border-radius: 8px; font-size: 13px; padding: 0; min-width: 0;
 }}
 QPushButton#CardEdit:hover {{ color: {TEXT_HI}; border-color: {ACCENT_LINE}; background: {RAISED}; }}
-
-/* Channel tiles in the recent / favorites rows */
-#ChannelTile {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 14px; }}
-#ChannelTile:hover {{ border: 1px solid {ACCENT_LINE}; background: {RAISED}; }}
-#TileLogo {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
-#TileName {{ color: {TEXT_HI}; font-size: 13px; font-weight: 600; }}
-#TileMeta {{ color: {TEXT_DIM}; font-size: 11px; }}
 
 /* Horizontal scrollers */
 #RowScroll {{ background: transparent; border: none; }}
@@ -554,7 +628,7 @@ QListWidget#SearchResults::item:selected {{
 }}
 #SearchRow {{ background: transparent; border: 1px solid transparent; border-radius: 12px; }}
 #SearchRow:hover {{ background: {CARD}; }}
-#SearchRow[first="true"] {{ background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; }}
+#SearchRow[first="true"] {{ background: rgba(124,108,255,31); border: 1px solid rgba(124,108,255,89); }}
 #SearchRowLogo {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
 /* Category/playlist result rows: an icon block (squares-four / stack) in
    place of a per-name gradient logo — matches the design's `res()` else-branch. */
@@ -566,7 +640,7 @@ QListWidget#SearchResults::item:selected {{
 /* Settings — account card, decoder pill, appearance */
 #AccountCard {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(124,108,255,36), stop:1 {SURFACE});
+        stop:0 rgba(124,108,255,36), stop:0.62 {SURFACE}, stop:1 {SURFACE});
     border: 1px solid rgba(124,108,255,76); border-radius: 16px;
 }}
 #AccountName {{ color: {TEXT_HI}; font-size: 17px; font-weight: 700; }}
@@ -588,7 +662,7 @@ QListWidget#SearchResults::item:selected {{
    objectName so this doesn't share (and can't drift from) vod_page.py's
    #HeaderIconBtn back-button styling. */
 QPushButton#AccountPillBtn {{
-    color: {TEXT}; background: {CARD}; border: 1px solid rgba(255,255,255,26);
+    color: {TEXT}; background: {CARD}; border: 1px solid {BORDER_STRONG};
     border-radius: 10px; padding: 9px 15px; font-size: 12.5px; font-weight: 600; min-width: 0;
 }}
 QPushButton#AccountPillBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAISED}; }}
@@ -621,7 +695,7 @@ QPushButton#DensitySeg {{
 QPushButton#DensitySeg:checked {{ color: #0A0C14; background: {ACCENT_HI}; }}
 
 /* Login / add-playlist card */
-#LoginCard {{ background: #0E1119; border: 1px solid rgba(255,255,255,23); border-radius: 20px; }}
+#LoginCard {{ background: {PANEL}; border: 1px solid rgba(255,255,255,23); border-radius: 20px; }}
 #LoginTitle {{ color: {TEXT_HI}; font-size: 22px; font-weight: 800; letter-spacing: -0.3px; }}
 #LoginSub {{ color: {TEXT_DIM}; font-size: 13px; font-weight: 500; }}
 #LoginStatus {{ color: {LIVE}; font-size: 12px; }}
@@ -629,14 +703,14 @@ QPushButton#DensitySeg:checked {{ color: #0A0C14; background: {ACCENT_HI}; }}
 #LoginFieldLabel {{ color: #A7AEC0; font-size: 11.5px; font-weight: 600; }}
 #LoginFieldOptional {{ color: {TEXT_FAINT}; font-size: 10px; font-weight: 500; }}
 QLineEdit#LoginField {{
-    background-color: {SURFACE}; border: 1px solid rgba(255,255,255,26);
+    background-color: {SURFACE}; border: 1px solid {BORDER_STRONG};
     border-radius: 11px; padding: 12px 14px;
     color: #E6EAF4; font-size: 13.5px; font-weight: 500;
     selection-background-color: {ACCENT};
 }}
 QLineEdit#LoginField:focus {{ border: 1px solid {ACCENT}; }}
 QPushButton#LoginCancelBtn {{
-    color: {TEXT_HI}; background: rgba(255,255,255,26);
+    color: {TEXT_HI}; background: {BORDER_STRONG};
     border: 1px solid {BORDER}; border-radius: 12px;
     padding: 14px 18px; font-size: 15px; font-weight: 600;
 }}
@@ -696,7 +770,7 @@ QPushButton#LoginCancelBtn:hover {{ background: rgba(255,255,255,38); border-col
    (the pill container carries this; the dot inside is a theme.LiveDot and
    pulses, the text is a plain QLabel and doesn't). */
 #LivePill {{
-    background: rgba(255,77,109,46); border: 1px solid rgba(255,77,109,115);
+    background: {LIVE_FILL}; border: 1px solid rgba(255,77,109,115);
     border-radius: 7px; padding: 4px 10px;
 }}
 #LivePillText {{ color: {LIVE_HI}; font-size: 10px; font-weight: 700; background: transparent; }}
@@ -704,14 +778,14 @@ QPushButton#LoginCancelBtn:hover {{ background: rgba(255,255,255,38); border-col
    `padding:'2px 7px', borderRadius:'6px'` red-tint chip). Now-playing's dot
    pulses (theme.LiveDot); the search-row chip is fully static in the design. */
 #LiveChipRed {{
-    background: rgba(255,77,109,46); border: 1px solid rgba(255,77,109,102);
+    background: {LIVE_FILL}; border: 1px solid {LIVE_LINE};
     border-radius: 6px; padding: 2px 7px;
 }}
 #LiveChipRedText {{ color: {LIVE_HI}; font-size: 9px; font-weight: 700; background: transparent; }}
 /* Same red-tint chip but a single static QLabel ("* LIVE" bullet+text, no
    separate dot widget) — search rows, which the design also never pulses. */
 #LiveChipRedFlat {{
-    color: {LIVE_HI}; background: rgba(255,77,109,46); border: 1px solid rgba(255,77,109,102);
+    color: {LIVE_HI}; background: {LIVE_FILL}; border: 1px solid {LIVE_LINE};
     border-radius: 6px; padding: 2px 7px; font-size: 9px; font-weight: 700;
 }}
 #HeroBigTitle {{ color: {TEXT_HI}; font-size: 32px; font-weight: 800; }}
@@ -732,7 +806,7 @@ QPushButton#WatchBtn:hover {{ background: {WHITE}; }}
    featured-banner "Details" button is a distinct, slightly-smaller family
    (#FeaturedDetailsBtn below), not this one. */
 QPushButton#HeroSecondary {{
-    color: {TEXT_HI}; background: rgba(255,255,255,26);
+    color: {TEXT_HI}; background: {BORDER_STRONG};
     border: 1px solid rgba(255,255,255,41); border-radius: 12px;
     padding: 13px 22px; font-size: 14px; font-weight: 600;
 }}
@@ -865,7 +939,7 @@ OSD_STYLE = f"""
 QWidget#OsdBar {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
         stop:0 rgba(16,19,30,184), stop:1 rgba(10,12,20,230));
-    border: 1px solid rgba(255,255,255,26);
+    border: 1px solid {BORDER_STRONG};
     border-radius: 16px;
 }}
 QLabel {{ color: #E6EAF4; background: transparent; }}
