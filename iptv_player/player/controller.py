@@ -398,6 +398,18 @@ class PlayerController(QObject):
         except (TypeError, ValueError):
             return None
 
+    def playback_fraction(self) -> float | None:
+        """Read-only position/duration fraction for seekable (VOD) content —
+        None for live streams (no duration) or before playback starts."""
+        pos = self._get_property("time_pos")
+        duration = self._get_property("duration")
+        try:
+            if pos is None or not duration:
+                return None
+            return max(0.0, min(1.0, float(pos) / float(duration)))
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+
     # ------------------------------------------------------------------ #
     # Live-drift monitor
     # ------------------------------------------------------------------ #

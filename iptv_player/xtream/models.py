@@ -82,6 +82,10 @@ class Episode:
     plot: str | None = None
     icon: str | None = None  # thumbnail / movie_image
     kind: str = "episode"
+    # Denormalized parent-series display name (the payload itself doesn't
+    # carry it) — stamped by SeriesDetail via dataclasses.replace() so the
+    # player overlay / download filename can say "Series — S01E03".
+    series_name: str | None = None
 
     @property
     def name(self) -> str:

@@ -3,9 +3,10 @@
 Overlays are children of this container (siblings drawn on top of the
 ``QOpenGLWidget`` by Qt's compositor):
 
-* :class:`OsdBar`        — bottom control strip (pause, mute+volume, behind-live
-                           readout, Low Latency toggle, Picture-in-Picture,
-                           fullscreen), auto-hides on mouse inactivity.
+* :class:`OsdBar`        — bottom control strip (skip-to-previous/next channel,
+                           pause, mute+volume, behind-live readout, Low
+                           Latency toggle, Picture-in-Picture, fullscreen),
+                           auto-hides on mouse inactivity.
 * :class:`ChannelLabel`  — top transient channel name shown on zap.
 * :class:`ReconnectOverlay` — centered "Reconnecting…" / "Channel unavailable".
 * :class:`Toast`         — transient warning (e.g. software-decode fallback).
@@ -24,7 +25,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -33,6 +34,7 @@ from PySide6.QtGui import (
     QIcon,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPixmap,
 )
 from PySide6.QtWidgets import (
@@ -79,6 +81,13 @@ class BufferBar(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Clip everything to a rounded pill so the strip's ends never render
+        # as square black-looking stubs overhanging the OSD bar's rounded
+        # corners (the bar has border-radius 16; this strip sits flush on top).
+        radius = self.height() / 2
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), radius, radius)
+        p.setClipPath(clip)
         p.fillRect(self.rect(), QColor(255, 255, 255, 31))
         width = int(self.width() * self._frac)
         if width > 0:
@@ -143,6 +152,8 @@ class OsdBar(QWidget):
 
     fullscreen_requested = Signal()
     pip_requested = Signal()
+    skip_back_requested = Signal()
+    skip_forward_requested = Signal()
 
     def __init__(self, controller, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -168,9 +179,12 @@ class OsdBar(QWidget):
         self.btn_pause.setIconSize(self._osd_icon_size)
         self.btn_pause.setFixedSize(44, 44)
         self.btn_pause.setToolTip("Play/Pause (Space)")
-        # Skip-back / skip-forward (design's ctlBtn pair): VOD-only — live TV
-        # has no seekable timeline (see BufferBar's docstring), so these are
-        # hidden by set_live_mode() while a channel is playing.
+        # Two skip pairs share the design's ctlBtn slot, one per mode
+        # (set_live_mode toggles them):
+        #  - VOD (btn_back/btn_fwd): ±10s seek — movies/episodes are seekable.
+        #  - Live (btn_skip_back/btn_skip_forward): live TV has no seekable
+        #    timeline, so these are previous/next-CHANNEL shortcuts mirroring
+        #    the Up/Down zap hotkeys.
         self.btn_back = QPushButton(self)
         self.btn_back.setIcon(osd_icon("skip_back"))
         self.btn_back.setIconSize(self._osd_icon_size_sm)
@@ -181,6 +195,19 @@ class OsdBar(QWidget):
         self.btn_fwd.setIconSize(self._osd_icon_size_sm)
         self.btn_fwd.setFixedSize(38, 38)
         self.btn_fwd.setToolTip("Forward 10 seconds (→)")
+
+        self.btn_skip_back = QPushButton(self)
+        self.btn_skip_back.setIcon(osd_icon("skip_back"))
+        self.btn_skip_back.setIconSize(self._osd_icon_size_sm)
+        self.btn_skip_back.setFixedSize(38, 38)
+        self.btn_skip_back.setToolTip("Previous channel (↑)")
+
+        self.btn_skip_forward = QPushButton(self)
+        self.btn_skip_forward.setIcon(osd_icon("skip_forward"))
+        self.btn_skip_forward.setIconSize(self._osd_icon_size_sm)
+        self.btn_skip_forward.setFixedSize(38, 38)
+        self.btn_skip_forward.setToolTip("Next channel (↓)")
+
         # A bare filled speaker glyph in the design (no button chrome), 17px —
         # kept as a real (flat-styled) QPushButton so the existing mute-toggle
         # click behaviour is unchanged; see #OsdVolumeBtn in OSD_STYLE.
@@ -280,12 +307,25 @@ class OsdBar(QWidget):
         self.seek_box.setLayout(seek_row)
         self.seek_box.hide()
 
+        # Skip / play-pause / skip cluster: a tight ~4px gap inside the
+        # group, distinct from the wider 12px gap between the bar's other
+        # control groups. Both mode-specific pairs live in this cluster —
+        # VOD's ±10s seek pair and live's channel-zap pair — _apply_mode
+        # shows exactly one pair at a time, so it always renders as
+        # [back] [play/pause] [forward].
+        play_row = QHBoxLayout()
+        play_row.setContentsMargins(0, 0, 0, 0)
+        play_row.setSpacing(4)
+        play_row.addWidget(self.btn_back)
+        play_row.addWidget(self.btn_skip_back)
+        play_row.addWidget(self.btn_pause)
+        play_row.addWidget(self.btn_skip_forward)
+        play_row.addWidget(self.btn_fwd)
+
         controls = QHBoxLayout()
         controls.setContentsMargins(16, 13, 16, 13)
         controls.setSpacing(12)
-        controls.addWidget(self.btn_back)
-        controls.addWidget(self.btn_pause)
-        controls.addWidget(self.btn_fwd)
+        controls.addLayout(play_row)
         controls.addLayout(vol_row)
         controls.addWidget(self.lbl_channel, 1)
         controls.addWidget(self.delay_box)
@@ -302,7 +342,7 @@ class OsdBar(QWidget):
         self._live = True
         # Widgets to hide when the bar is too narrow (PiP/compact mode).
         # (delay_box has its own combined data+width+compact visibility rule —
-        # see _refresh_delay_box; the skip pair, Low Latency pill and seek row
+        # see _refresh_delay_box; the skip pairs, Low Latency pill and seek row
         # combine compact with the live/VOD mode in _apply_mode.)
         self._compact_hidden = (
             self.slider_vol,
@@ -321,6 +361,8 @@ class OsdBar(QWidget):
         self.slider_seek.sliderPressed.connect(self._on_seek_pressed)
         self.slider_seek.sliderMoved.connect(self._on_seek_moved)
         self.slider_seek.sliderReleased.connect(self._on_seek_released)
+        self.btn_skip_back.clicked.connect(self.skip_back_requested)
+        self.btn_skip_forward.clicked.connect(self.skip_forward_requested)
 
         self._apply_mode()
         self.sync_from_controller()
@@ -381,8 +423,12 @@ class OsdBar(QWidget):
         live = self._live
         self.buffer_bar.setVisible(live)
         self.seek_box.setVisible(not live)
+        # One skip pair at a time in the play cluster: ±10s seek for VOD,
+        # previous/next-channel zap for live (both drop out in compact/PiP).
         for btn in (self.btn_back, self.btn_fwd):
             btn.setVisible(not live and not self._compact)
+        for btn in (self.btn_skip_back, self.btn_skip_forward):
+            btn.setVisible(live and not self._compact)
         self.btn_lowlat.setVisible(live and not self._compact)
         self._refresh_delay_box()
 
@@ -768,6 +814,12 @@ class NowPlayingCard(QWidget):
         self.setMaximumWidth(440)
         self.hide()
 
+    def set_live(self, live: bool) -> None:
+        """Show/hide the pulsing LIVE chip — hidden for VOD (movie/episode)
+        playback, where nothing is 'live'."""
+        self._live.setVisible(live)
+        self.adjustSize()
+
     def set_channel(
         self, name: str, logo: QPixmap | None = None, live: bool = True
     ) -> None:
@@ -818,6 +870,15 @@ class VideoContainer(QWidget):
 
     fullscreen_requested = Signal()
     pip_requested = Signal()
+    # Re-exposed from the OSD's skip-back/skip-forward buttons. This container
+    # owns no channel list/zap logic itself (that lives in MainWindow's
+    # existing `_zap(delta)`, also bound to the Up/Down hotkeys) — the owner
+    # is expected to connect these the same way it already connects
+    # fullscreen_requested/pip_requested, e.g.:
+    #   video_container.skip_back_requested.connect(lambda: self._zap(-1))
+    #   video_container.skip_forward_requested.connect(lambda: self._zap(1))
+    skip_back_requested = Signal()
+    skip_forward_requested = Signal()
 
     def __init__(self, video_widget: QWidget, controller, parent=None) -> None:
         super().__init__(parent)
@@ -851,6 +912,8 @@ class VideoContainer(QWidget):
 
         self.osd.fullscreen_requested.connect(self.fullscreen_requested)
         self.osd.pip_requested.connect(self.pip_requested)
+        self.osd.skip_back_requested.connect(self.skip_back_requested)
+        self.osd.skip_forward_requested.connect(self.skip_forward_requested)
 
         # Auto-hide OSD after inactivity.
         self._hide_timer = QTimer(self)

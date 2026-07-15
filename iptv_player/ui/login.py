@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -59,7 +60,7 @@ class ProfileDialog(QDialog):
         titlebar.setObjectName("TitleBar")
         titlebar.setFixedHeight(40)
         tb_row = QHBoxLayout(titlebar)
-        tb_row.setContentsMargins(14, 0, 6, 0)
+        tb_row.setContentsMargins(14, 0, 0, 0)  # close flush to the corner
         tb_row.setSpacing(10)
         tb_mark = QLabel()
         tb_mark.setPixmap(osd_icon("play", theme.ACCENT, 13).pixmap(QSize(13, 13)))
@@ -74,7 +75,8 @@ class ProfileDialog(QDialog):
         close_on_icon = win_icon("close", theme.WHITE, 12)
         tb_close.setIcon(close_off_icon)
         tb_close.setIconSize(QSize(12, 12))
-        tb_close.setFixedSize(34, 28)
+        # Native caption-button footprint, same as TitleBar's _WinButton.
+        tb_close.setFixedSize(46, 40)
         tb_close.setCursor(Qt.CursorShape.PointingHandCursor)
         tb_close.clicked.connect(self.reject)
         # Same white-glyph-on-hover swap as MainWindow's TitleBar (_WinButton)
@@ -96,6 +98,7 @@ class ProfileDialog(QDialog):
         card.setObjectName("LoginCard")
         card.setFixedWidth(440)
         theme.add_shadow(card, blur=70, y=30, alpha=128)
+        self._card = card  # geometry read back in paintEvent() for the glow
         cl = QVBoxLayout(card)
         cl.setContentsMargins(34, 34, 34, 26)
         cl.setSpacing(0)
@@ -110,6 +113,7 @@ class ProfileDialog(QDialog):
         cl.addSpacing(15)
         head = QLabel(title)
         head.setObjectName("LoginTitle")
+        theme.track(head, -0.3)
         head.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cl.addWidget(head)
         cl.addSpacing(5)
@@ -136,6 +140,9 @@ class ProfileDialog(QDialog):
             ("Username", "user", self.ed_user, False),
             ("Password", "lock", self.ed_pass, False),
         )
+        # Kept alive alongside the QLineEdits (see theme.FocusGlow docstring)
+        # so the soft focus-ring halo isn't garbage-collected mid-dialog.
+        self._field_glows = []
         for i, (label_text, glyph, ed, optional) in enumerate(fields):
             ed.setObjectName("LoginField")
             field_action = ed.addAction(
@@ -143,6 +150,7 @@ class ProfileDialog(QDialog):
                 QLineEdit.ActionPosition.LeadingPosition,
             )
             self._wire_field_focus_icon(ed, field_action, glyph)
+            self._field_glows.append(theme.FocusGlow(ed))
             cl.addLayout(self._field_label(label_text, optional))
             cl.addSpacing(7)
             cl.addWidget(ed)
@@ -219,6 +227,33 @@ class ProfileDialog(QDialog):
 
         self.btn_ok.clicked.connect(self._on_validate)
         self.btn_cancel.clicked.connect(self.reject)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Paint the QSS background, then a soft violet radial glow behind/
+        above the card (design: ~520x420, centered horizontally, fading to
+        transparent by ~65% radius) before the card and titlebar (separate
+        child widgets) paint on top in the normal Qt pass."""
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        glow_w, glow_h = 520, 420
+        cx = self.width() / 2
+        cy = self._card.mapTo(self, self._card.rect().topLeft()).y() if hasattr(self, "_card") else self.height() * 0.4
+        radius = glow_h / 2
+        p.save()
+        p.translate(cx, cy)
+        p.scale(glow_w / glow_h, 1.0)
+        grad = QRadialGradient(0, 0, radius)
+        near = QColor(theme.ACCENT)
+        near.setAlpha(56)
+        far = QColor(theme.ACCENT)
+        far.setAlpha(0)
+        grad.setColorAt(0.0, near)
+        grad.setColorAt(0.65, far)
+        grad.setColorAt(1.0, far)
+        p.fillRect(QRectF(-radius, -radius, radius * 2, radius * 2), QBrush(grad))
+        p.restore()
+        p.end()
 
     def _titlebar_mouse_press(self, event) -> None:
         """Drag the dialog via the OS move-loop (same trick as the main

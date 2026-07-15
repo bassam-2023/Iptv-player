@@ -13,6 +13,7 @@ import webbrowser
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import updater
+from . import theme
 from .workers import run_async
 
 log = logging.getLogger(__name__)
@@ -38,9 +40,19 @@ class UpdateDialog(QDialog):
         self.setWindowTitle("Update available")
         self.setMinimumWidth(470)
 
+        # Card-like panel around the content instead of bare dialog
+        # background. Reuses the existing #SettingsCard rule (SURFACE bg,
+        # 1px BORDER, 16px radius) rather than adding a new theme.py
+        # selector — it already matches the weight this dialog needs.
+        card = QFrame()
+        card.setObjectName("SettingsCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(22, 20, 22, 20)
+        cl.setSpacing(12)
+
         head = QLabel(
             f"<b>IPTV Player {info.version}</b> is available."
-            f"<br><span style='color:#8a99b3'>You have {updater.current_version()}.</span>"
+            f"<br><span style='color:{theme.TEXT_DIM}'>You have {updater.current_version()}.</span>"
         )
         head.setTextFormat(Qt.TextFormat.RichText)
 
@@ -52,7 +64,11 @@ class UpdateDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.hide()
         self.status = QLabel("")
-        self.status.setStyleSheet("color: #8a99b3;")
+        self.status.setObjectName("UpdateStatus")
+        # Dynamic per-instance state (normal vs. error) — toggled between
+        # theme.TEXT_DIM and theme.LIVE in code, same exception QSS grants
+        # the OSD bar's other truly-dynamic states.
+        self.status.setStyleSheet(f"color: {theme.TEXT_DIM};")
 
         self.btn_update = QPushButton("Update now")
         self.btn_update.setDefault(True)
@@ -65,12 +81,15 @@ class UpdateDialog(QDialog):
         row.addWidget(self.btn_later)
         row.addWidget(self.btn_update)
 
+        cl.addWidget(head)
+        cl.addWidget(notes)
+        cl.addWidget(self.progress)
+        cl.addWidget(self.status)
+        cl.addLayout(row)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(head)
-        layout.addWidget(notes)
-        layout.addWidget(self.progress)
-        layout.addWidget(self.status)
-        layout.addLayout(row)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.addWidget(card)
 
         self.btn_update.clicked.connect(self._on_update)
         self.btn_github.clicked.connect(self._open_page)
@@ -103,6 +122,7 @@ class UpdateDialog(QDialog):
         self.btn_later.setEnabled(False)
         self.btn_github.setEnabled(False)
         self.progress.show()
+        self.status.setStyleSheet(f"color: {theme.TEXT_DIM};")
         self.status.setText("Downloading…")
         run_async(
             updater.download_installer,
@@ -129,7 +149,7 @@ class UpdateDialog(QDialog):
     def _on_error(self, exc: Exception) -> None:
         log.warning("Update download/launch failed: %s", exc)
         self.status.setText(f"Update failed: {exc}")
-        self.status.setStyleSheet("color: #d05050;")
+        self.status.setStyleSheet(f"color: {theme.LIVE};")
         self.progress.hide()
         self.btn_update.setEnabled(True)
         self.btn_later.setEnabled(True)

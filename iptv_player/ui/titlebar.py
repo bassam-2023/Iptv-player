@@ -27,7 +27,11 @@ class _WinButton(QPushButton):
         self.setObjectName(object_name)
         self.setIcon(self._icon_off)
         self.setIconSize(QSize(12, 12))
-        self.setFixedSize(34, 28)
+        # Native Windows caption-button footprint (~46px wide, full bar
+        # height, flush to the top-right corner) — the design's 34x28 pills
+        # read too small next to every other app's chrome, so this is a
+        # deliberate usability override of the mockup (see DESIGN.md).
+        self.setFixedSize(46, 40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_kind_icon(self, icon_off, icon_on=None) -> None:
@@ -57,7 +61,9 @@ class TitleBar(QWidget):
         self.setFixedHeight(40)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 0, 6, 0)
+        # Right margin 0 so the close button sits flush in the corner like a
+        # native caption button (Fitts's law: the corner pixel must hit it).
+        row.setContentsMargins(14, 0, 0, 0)
         row.setSpacing(10)
 
         mark = QLabel()
@@ -82,9 +88,14 @@ class TitleBar(QWidget):
         self._btn_min.clicked.connect(self.minimize_clicked)
         self._btn_max.clicked.connect(self.maximize_clicked)
         self._btn_close.clicked.connect(self.close_clicked)
-        row.addWidget(self._btn_min)
-        row.addWidget(self._btn_max)
-        row.addWidget(self._btn_close)
+        # Buttons are contiguous (no gap), like native caption buttons.
+        btns = QHBoxLayout()
+        btns.setContentsMargins(0, 0, 0, 0)
+        btns.setSpacing(0)
+        btns.addWidget(self._btn_min)
+        btns.addWidget(self._btn_max)
+        btns.addWidget(self._btn_close)
+        row.addLayout(btns)
 
     def set_profile(self, name: str) -> None:
         self._profile.setText(name or "")

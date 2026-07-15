@@ -319,6 +319,7 @@ class EpgGuide(QWidget):
         # to match the design but intentionally not wired to anything). ---- #
         self._title = QLabel("TV Guide")
         self._title.setObjectName("EpgTitle")
+        theme.track(self._title, -0.4)
         self._subtitle = QLabel("")
         self._subtitle.setObjectName("EpgSubtitle")
         head_text = QVBoxLayout()

@@ -24,8 +24,8 @@ from PySide6.QtGui import (
 from . import theme
 from .textfmt import hue_for, initials
 
-_DEFAULT = "#8a99b3"
-_NAV = "#aeb9cc"  # sidebar glyph tint (reads on both idle + active rows)
+_DEFAULT = theme.TEXT_DIM
+_NAV = theme.TEXT_DIM  # sidebar glyph tint (reads on both idle + active rows)
 
 
 def _canvas(size: int) -> tuple[QPixmap, QPainter]:
@@ -77,7 +77,7 @@ def channel_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     return QIcon(pm)
 
 
-def favorite_icon(color: str = "#ffcf4d", size: int = 32) -> QIcon:
+def favorite_icon(color: str = theme.GOLD, size: int = 32) -> QIcon:
     """A filled five-point star for the Favorites category."""
     pm, p = _canvas(size)
     cx = cy = size / 2.0
@@ -382,6 +382,16 @@ def nav_icon(kind: str, color: str = _NAV, size: int = 22) -> QIcon:
         p.drawLine(QPointF(s * 0.42, s * 0.42), QPointF(s * 0.44, s * 0.70))
         p.drawLine(QPointF(s * 0.50, s * 0.42), QPointF(s * 0.50, s * 0.70))
         p.drawLine(QPointF(s * 0.58, s * 0.42), QPointF(s * 0.56, s * 0.70))
+    elif kind == "download":
+        # Phosphor download-simple: arrow down onto a tray line.
+        p.drawLine(QPointF(s * 0.50, s * 0.16), QPointF(s * 0.50, s * 0.62))
+        p.drawPolyline(
+            QPolygonF([
+                QPointF(s * 0.32, s * 0.46), QPointF(s * 0.50, s * 0.64),
+                QPointF(s * 0.68, s * 0.46),
+            ])
+        )
+        p.drawLine(QPointF(s * 0.20, s * 0.82), QPointF(s * 0.80, s * 0.82))
     elif kind == "refresh":
         p.drawArc(QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64), 30 * 16, 300 * 16)
         p.setBrush(QColor(color))

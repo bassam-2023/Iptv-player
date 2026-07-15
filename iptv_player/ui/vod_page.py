@@ -7,9 +7,11 @@ window does the read-only Xtream fetches (categories / streams / info) via worke
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable
+from dataclasses import replace
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -74,6 +77,22 @@ def _force_ltr(label: QLabel) -> QLabel:
         label.alignment() | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute
     )
     return label
+
+
+def _rich_wrap(text: str, line_height_pct: int) -> str:
+    """Wrap plain provider text in a rich-text paragraph carrying CSS
+    line-height — QLabel's plain word-wrap has no line-height concept, so
+    long-form copy (synopsis / episode plot) needs real rich text instead of
+    a bigger point size. Escapes the source text (provider plots can contain
+    ``&``/``<``/``>``) and pins ``direction:ltr; text-align:left`` alongside
+    the label-level AlignAbsolute + LTR fix (see ``_force_ltr``), since a
+    rich-text paragraph re-derives its own bidi base direction from the text
+    content and would otherwise re-open the same RTL-hugging bug on
+    Arabic/mixed provider plots."""
+    return (
+        f"<p style='margin:0; line-height:{line_height_pct}%; "
+        f"direction:ltr; text-align:left;'>{html.escape(text)}</p>"
+    )
 
 
 def _cover(pixmap: QPixmap, size: QSize) -> QPixmap:
@@ -317,7 +336,7 @@ class PosterCard(QFrame):
     def _quality_chip(self, p: QPainter) -> None:
         text = "4K" if self._quality == "4k" else "HD"
         color = theme.GOLD if self._quality == "4k" else theme.TEXT
-        p.setFont(theme.mono(9, QFont.Weight.Bold))
+        p.setFont(theme.track(theme.mono(9, QFont.Weight.Bold), 2))
         w = p.fontMetrics().horizontalAdvance(text) + 12
         rect = QRectF(POSTER_W - 9 - w, 9, w, 17)
         path = QPainterPath()
@@ -349,7 +368,7 @@ class PosterCard(QFrame):
 
     def _progress_bar(self, p: QPainter) -> None:
         track = QRectF(0, POSTER_H - 4, POSTER_W, 4)
-        p.fillRect(track, _tinted(theme.TEXT_HI, 51))
+        p.fillRect(track, _tinted(theme.WHITE, 51))
         fill = QRectF(0, POSTER_H - 4, POSTER_W * max(0.0, min(1.0, self._progress)), 4)
         p.fillRect(fill, QColor(theme.ACCENT))
 
@@ -404,12 +423,14 @@ class _FeaturedBanner(QFrame):
         self._eyebrow.setObjectName("FeaturedEyebrow")
         self._eyebrow.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._eyebrow.setAlignment(_left)
+        theme.track(self._eyebrow, 2)
         self._title = QLabel("")
         self._title.setObjectName("FeaturedTitle")
         self._title.setWordWrap(True)
         self._title.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._title.setAlignment(_left)
         self._title.setMaximumWidth(560)
+        theme.track(self._title, -0.8)
         # Meta row: star+rating / year / genre as separate segments (mixed
         # mono/plain fonts+colors, see ``_meta_label``) rather than one baked
         # string — matches the design's inline flex-span composition.
@@ -523,6 +544,7 @@ class MediaLibrary(QWidget):
         self._loader = logo_loader
         self._title_text = title
         self._cards: list[PosterTile] = []
+        self._all_items: list = []
         self._cols = 5
 
         self._banner = _FeaturedBanner(eyebrow, logo_loader)
@@ -570,6 +592,27 @@ class MediaLibrary(QWidget):
         head_row.addWidget(title, 0, Qt.AlignmentFlag.AlignBottom)
         head_row.addWidget(self._count, 0, Qt.AlignmentFlag.AlignBottom)
         head_row.addStretch(1)
+        # Library search: filters the whole loaded list (not just the visible
+        # MAX_CARDS slice), so it's also the only way to reach titles past the
+        # card cap. Debounced — rebuilding a grid of poster cards per
+        # keystroke is heavy.
+        self._search = QLineEdit()
+        self._search.setObjectName("LibrarySearch")
+        self._search.setPlaceholderText(f"Search {self._title_text.lower()}…")
+        self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(230)
+        self._search.addAction(
+            nav_icon("search", theme.TEXT_DIM, 14),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self._apply_search)
+        self._search.textChanged.connect(
+            lambda _t: self._search_timer.start()
+        )
+        head_row.addWidget(self._search)
         # Static "sort" affordance matching the design's header-right control —
         # this provider's API has no server-side sort, so it's visual only
         # (same "decorative, matches position/style" convention as the TV
@@ -643,6 +686,31 @@ class MediaLibrary(QWidget):
         self._chip_host.setMinimumWidth(total + 8)
 
     def set_items(self, items) -> None:
+        self._all_items = list(items)
+        if self._all_items:
+            featured = max(
+                self._all_items, key=lambda m: getattr(m, "rating", 0) or 0
+            )
+            self._banner.set_item(featured)
+        # A fresh item list means a fresh context (category switch / reload):
+        # clear any stale query without re-triggering the debounce timer.
+        self._search.blockSignals(True)
+        self._search.clear()
+        self._search.blockSignals(False)
+        self._rebuild_grid(self._all_items)
+
+    def _apply_search(self) -> None:
+        """Filter the full loaded list by the search text (display-name match,
+        same clean_name() normalization the cards themselves show)."""
+        query = self._search.text().strip().lower()
+        items = self._all_items
+        if query:
+            items = [
+                it for it in items if query in clean_name(it.name).lower()
+            ]
+        self._rebuild_grid(items)
+
+    def _rebuild_grid(self, items) -> None:
         while self._grid.count():
             item = self._grid.takeAt(0)
             # Grab the widget ONCE: after setParent(None) the taken layout
@@ -656,10 +724,11 @@ class MediaLibrary(QWidget):
         self._cards = []
         items = list(items)
         n = len(items)
-        self._count.setText(f"{n:,} title{'s' if n != 1 else ''}" if n else "")
-        if items:
-            featured = max(items, key=lambda m: getattr(m, "rating", 0) or 0)
-            self._banner.set_item(featured)
+        total = len(getattr(self, "_all_items", items))
+        if n and n != total:
+            self._count.setText(f"{n:,} of {total:,} titles")
+        else:
+            self._count.setText(f"{n:,} title{'s' if n != 1 else ''}" if n else "")
         # Only build cards for the first MAX_CARDS items: each card is a heavy
         # QFrame that also kicks off a logo-fetch worker, so an unbounded "All"
         # list (tens of thousands of items) would otherwise hang/crash the app.
@@ -728,10 +797,10 @@ def _avatar_pixmap(text: str, size: int) -> QPixmap:
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     rect = QRectF(0.5, 0.5, size - 1, size - 1)
     grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    grad.setColorAt(0.0, QColor(theme.RAISED))
+    grad.setColorAt(0.0, QColor(theme.TOGGLE_OFF))
     grad.setColorAt(1.0, QColor(theme.CARD))
     p.setBrush(QBrush(grad))
-    p.setPen(QPen(_tinted(theme.TEXT_HI, 26), 1))
+    p.setPen(QPen(_tinted(theme.WHITE, 26), 1))
     p.drawEllipse(rect)
     font = QFont(theme.UI_FONT, max(9, int(size * 0.3)))
     font.setWeight(QFont.Weight.Bold)
@@ -753,6 +822,7 @@ class MovieDetail(QWidget):
     play_requested = Signal(object)
     item_chosen = Signal(object)
     back_requested = Signal()
+    download_requested = Signal(object)  # movie
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -776,6 +846,7 @@ class MovieDetail(QWidget):
         self._title.setObjectName("DetailTitle")
         self._title.setWordWrap(True)
         _force_ltr(self._title)
+        theme.track(self._title, -1.2)
         # Meta row: star+rating / year / runtime as separate segments (mixed
         # mono/plain fonts+colors, see ``_meta_label``) plus the quality chip
         # — matches the design's inline flex-span composition rather than one
@@ -793,6 +864,7 @@ class MovieDetail(QWidget):
         self._synopsis = QLabel("")
         self._synopsis.setObjectName("DetailSynopsis")
         self._synopsis.setWordWrap(True)
+        self._synopsis.setTextFormat(Qt.TextFormat.RichText)
         self._synopsis.setMaximumWidth(620)  # design's maxWidth — forces wrap
         _force_ltr(self._synopsis)
 
@@ -801,6 +873,12 @@ class MovieDetail(QWidget):
         play.setIcon(osd_icon("play", theme.WHITE, 15))
         play.setCursor(Qt.CursorShape.PointingHandCursor)
         play.clicked.connect(lambda: self._movie and self.play_requested.emit(self._movie))
+        # Movie-detail Play button opts into the slightly tighter [size="detail"]
+        # HeroResume padding (13x30) — distinct from the default 14x30 used by
+        # the Aurora hero / login screens, which must NOT get this property.
+        play.setProperty("size", "detail")
+        play.style().unpolish(play)
+        play.style().polish(play)
         trailer = QPushButton("  Trailer")
         trailer.setObjectName("HeroSecondary")
         trailer.setIcon(nav_icon("film_strip", theme.TEXT_HI, 15))
@@ -817,12 +895,22 @@ class MovieDetail(QWidget):
         share_btn.setFixedSize(46, 46)
         share_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         share_btn.setToolTip("Share")
+        dl_btn = QPushButton()
+        dl_btn.setObjectName("DetailIconBtn")
+        dl_btn.setIcon(nav_icon("download", theme.TEXT_HI, 18))
+        dl_btn.setFixedSize(46, 46)
+        dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dl_btn.setToolTip("Download")
+        dl_btn.clicked.connect(
+            lambda: self._movie is not None and self.download_requested.emit(self._movie)
+        )
         self._secondary = QHBoxLayout()
         self._secondary.setSpacing(10)
         self._secondary.addWidget(play)
         self._secondary.addWidget(trailer)
         self._secondary.addWidget(plus_btn)
         self._secondary.addWidget(share_btn)
+        self._secondary.addWidget(dl_btn)
         self._secondary.addStretch(1)
 
         info_col = QVBoxLayout()
@@ -907,8 +995,11 @@ class MovieDetail(QWidget):
         )
         self._fill_genres(gen)
         self._synopsis.setText(
-            clean_name(details.get("plot") or details.get("description") or "")
-            or "No synopsis available."
+            _rich_wrap(
+                clean_name(details.get("plot") or details.get("description") or "")
+                or "No synopsis available.",
+                160,
+            )
         )
         self._poster.setPixmap(
             placeholder_pixmap(movie.name, QSize(190, 284), 14, 40)
@@ -1009,6 +1100,7 @@ class MoviesPage(QWidget):
     category_requested = Signal(object)
     info_requested = Signal(object)        # movie -> fetch get_vod_info
     play_requested = Signal(object)        # movie -> tune/play
+    download_requested = Signal(object)    # movie -> save to disk
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1022,6 +1114,7 @@ class MoviesPage(QWidget):
         self.detail.play_requested.connect(self.play_requested)
         self.detail.item_chosen.connect(self.info_requested)
         self.detail.back_requested.connect(self._show_library)
+        self.detail.download_requested.connect(self.download_requested)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self.library)
@@ -1091,7 +1184,7 @@ class _Thumb(QWidget):
         cx, cy = self.width() / 2, self.height() / 2
         circle = QRectF(cx - 17, cy - 17, 34, 34)
         p.setBrush(_tinted(theme.APP_BG, 140))
-        p.setPen(QPen(_tinted(theme.TEXT_HI, 76), 1))
+        p.setPen(QPen(_tinted(theme.WHITE, 76), 1))
         p.drawEllipse(circle)
         p.setBrush(QColor(theme.WHITE))
         p.setPen(Qt.PenStyle.NoPen)
@@ -1121,6 +1214,7 @@ class _Thumb(QWidget):
 
 class _EpisodeRow(QFrame):
     clicked = Signal(object)
+    download_requested = Signal(object)  # episode
 
     def __init__(self, episode, logo_loader=None, fallback_icon=None, parent=None) -> None:
         super().__init__(parent)
@@ -1157,10 +1251,12 @@ class _EpisodeRow(QFrame):
             resume.setFont(theme.mono(10, QFont.Weight.DemiBold))
             title_row.addWidget(resume)
         title_row.addStretch(1)
-        plot = QLabel(_elide(clean_name(episode.plot or ""), 160))
+        plot = QLabel()
         plot.setObjectName("EpisodePlot")
         plot.setWordWrap(True)
+        plot.setTextFormat(Qt.TextFormat.RichText)
         plot.setMaximumWidth(660)  # design's maxWidth — forces wrap
+        plot.setText(_rich_wrap(_elide(clean_name(episode.plot or ""), 160), 155))
         _force_ltr(plot)
         col = QVBoxLayout()
         col.setSpacing(5)
@@ -1168,6 +1264,16 @@ class _EpisodeRow(QFrame):
         col.addLayout(title_row)
         col.addWidget(plot)
         col.addStretch(1)
+        dl_btn = QPushButton()
+        dl_btn.setObjectName("EpisodeDownloadBtn")
+        dl_btn.setIcon(nav_icon("download", theme.TEXT_FAINT, 16))
+        dl_btn.setIconSize(QSize(16, 16))
+        dl_btn.setFixedSize(32, 32)
+        dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dl_btn.setToolTip("Download episode")
+        # A child QPushButton consumes the press, so this never also triggers
+        # the row's own click-to-play mouseReleaseEvent.
+        dl_btn.clicked.connect(lambda: self.download_requested.emit(self._ep))
         more = QLabel()
         more.setPixmap(nav_icon("dots_vertical", theme.TEXT_FAINT, 18).pixmap(18, 18))
         row = QHBoxLayout(self)
@@ -1175,6 +1281,7 @@ class _EpisodeRow(QFrame):
         row.setSpacing(16)
         row.addWidget(thumb, 0, Qt.AlignmentFlag.AlignTop)
         row.addLayout(col, 1)
+        row.addWidget(dl_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(more, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -1188,6 +1295,7 @@ class _EpisodeRow(QFrame):
 class SeriesDetail(QWidget):
     play_requested = Signal(object)   # Episode
     back_requested = Signal()
+    download_requested = Signal(object)  # Episode
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1210,10 +1318,12 @@ class SeriesDetail(QWidget):
         eyebrow = QLabel("SERIES")
         eyebrow.setObjectName("FeaturedEyebrow")
         _force_ltr(eyebrow)
+        theme.track(eyebrow, 2)
         self._title = QLabel("")
         self._title.setObjectName("DetailTitle")
         self._title.setWordWrap(True)
         _force_ltr(self._title)
+        theme.track(self._title, -1.2)
         # Meta row: star+rating / year / "N seasons" / genres as separate
         # segments (mixed mono/plain fonts+colors, see ``_meta_label``)
         # instead of one baked string — matches the design's inline flex-span
@@ -1225,6 +1335,7 @@ class SeriesDetail(QWidget):
         self._synopsis = QLabel("")
         self._synopsis.setObjectName("DetailSynopsis")
         self._synopsis.setWordWrap(True)
+        self._synopsis.setTextFormat(Qt.TextFormat.RichText)
         self._synopsis.setMaximumWidth(680)  # design's maxWidth — forces wrap
         _force_ltr(self._synopsis)
         self._resume = QPushButton("  Resume")
@@ -1232,6 +1343,12 @@ class SeriesDetail(QWidget):
         self._resume.setIcon(osd_icon("play", theme.WHITE, 14))
         self._resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self._resume.clicked.connect(self._resume_clicked)
+        # Series-detail Resume button opts into the tighter [size="series"]
+        # HeroResume padding (12x26) — distinct from the default 14x30 used by
+        # the Aurora hero / login screens, which must NOT get this property.
+        self._resume.setProperty("size", "series")
+        self._resume.style().unpolish(self._resume)
+        self._resume.style().polish(self._resume)
         mylist = QPushButton("  My List")
         mylist.setObjectName("HeroSecondary")
         mylist.setIcon(nav_icon("plus", theme.TEXT_HI, 15))
@@ -1307,7 +1424,13 @@ class SeriesDetail(QWidget):
         details = (info or {}).get("info", {}) if isinstance(info, dict) else {}
         self._series_icon = getattr(series, "icon", None)
         self._by_season = {}
+        sname = clean_name(series.name)
         for ep in episodes:
+            # Episode alone can't say which series it belongs to — the player
+            # overlay + download filenames need "Series — S01E03". Episode is
+            # a frozen dataclass, so stamp via replace(), not setattr.
+            if getattr(ep, "series_name", None) != sname:
+                ep = replace(ep, series_name=sname)
             self._by_season.setdefault(ep.season, []).append(ep)
         seasons = sorted(self._by_season)
         rating = details.get("rating") or getattr(series, "rating", None)
@@ -1322,13 +1445,16 @@ class SeriesDetail(QWidget):
             f"  Resume S{target.season} · E{target.episode}" if target is not None else "  Resume"
         )
         self._synopsis.setText(
-            clean_name(
-                details.get("plot")
-                or details.get("description")
-                or getattr(series, "plot", None)
-                or ""
+            _rich_wrap(
+                clean_name(
+                    details.get("plot")
+                    or details.get("description")
+                    or getattr(series, "plot", None)
+                    or ""
+                )
+                or "No synopsis available.",
+                160,
             )
-            or "No synopsis available."
         )
         self._poster.setPixmap(placeholder_pixmap(series.name, QSize(176, 258), 14, 38))
         if getattr(series, "icon", None) and self._loader:
@@ -1400,6 +1526,7 @@ class SeriesDetail(QWidget):
         for ep in self._by_season.get(season, []):
             row = _EpisodeRow(ep, self._loader, fallback_icon=self._series_icon)
             row.clicked.connect(self.play_requested)
+            row.download_requested.connect(self.download_requested)
             self._ep_list.addWidget(row)
 
     def _resume_target(self):
@@ -1426,6 +1553,7 @@ class SeriesPage(QWidget):
     category_requested = Signal(object)
     info_requested = Signal(object)        # series -> fetch get_series_info
     play_requested = Signal(object)        # episode -> play
+    download_requested = Signal(object)    # episode -> save to disk
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1438,6 +1566,7 @@ class SeriesPage(QWidget):
         self.library.play_requested.connect(self.info_requested)  # series can't play directly
         self.detail.play_requested.connect(self.play_requested)
         self.detail.back_requested.connect(self._show_library)
+        self.detail.download_requested.connect(self.download_requested)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self.library)
