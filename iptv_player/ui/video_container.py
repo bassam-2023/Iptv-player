@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QIcon,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPixmap,
 )
 from PySide6.QtWidgets import (
@@ -79,6 +80,13 @@ class BufferBar(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Clip everything to a rounded pill so the strip's ends never render
+        # as square black-looking stubs overhanging the OSD bar's rounded
+        # corners (the bar has border-radius 16; this strip sits flush on top).
+        radius = self.height() / 2
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), radius, radius)
+        p.setClipPath(clip)
         p.fillRect(self.rect(), QColor(255, 255, 255, 31))
         width = int(self.width() * self._frac)
         if width > 0:
@@ -130,6 +138,7 @@ class OsdBar(QWidget):
         self._osd_icon_size_sm = QSize(15, 15)
         self._osd_icon_size_vol = QSize(17, 17)
         self._compact = False
+        self._vod = False  # movie/episode playback (hides live-only controls)
 
         self.btn_pause = QPushButton(self)
         self.btn_pause.setObjectName("OsdPrimary")
@@ -322,8 +331,20 @@ class OsdBar(QWidget):
     def set_compact(self, compact: bool) -> None:
         """Hide secondary controls so the bar fits a small PiP window."""
         self._compact = compact
+        self._apply_control_visibility()
+
+    def set_vod(self, vod: bool) -> None:
+        """VOD (movie/episode) mode: hide the live-only controls — the
+        Low-Latency profile reload would restart the file from zero, and the
+        skip buttons zap live channels."""
+        self._vod = vod
+        self._apply_control_visibility()
+
+    def _apply_control_visibility(self) -> None:
+        vod_hidden = (self.btn_lowlat, self.btn_skip_back, self.btn_skip_forward)
         for w in self._compact_hidden:
-            w.setVisible(not compact)
+            hidden = self._compact or (self._vod and w in vod_hidden)
+            w.setVisible(not hidden)
         self._refresh_delay_box()
 
     def _refresh_pause(self, paused: bool) -> None:
@@ -660,6 +681,12 @@ class NowPlayingCard(QWidget):
         self.setMaximumWidth(440)
         self.hide()
 
+    def set_live(self, live: bool) -> None:
+        """Show/hide the pulsing LIVE chip — hidden for VOD (movie/episode)
+        playback, where nothing is 'live'."""
+        self._live.setVisible(live)
+        self.adjustSize()
+
     def set_channel(self, name: str, logo: QPixmap | None = None) -> None:
         self._has_channel = bool(name)
         self._name.setText(clean_name(name))
@@ -965,8 +992,11 @@ class VideoContainer(QWidget):
     # -- controller callbacks ------------------------------------------ #
     def _on_channel_changed(self, stream) -> None:
         name = getattr(stream, "name", "")
+        is_live = getattr(stream, "kind", "live") == "live"
         self.osd.set_channel_name(name)
+        self.osd.set_vod(not is_live)
         self.osd.sync_from_controller()
+        self.now_playing.set_live(is_live)
         if name:
             self.channel_label.flash(name)
             self.now_playing.set_channel(name)  # logo + program fed by main window
@@ -985,6 +1015,12 @@ class VideoContainer(QWidget):
         if c.current_stream is None:
             self.osd.update_live_stats(None, None)
             self.osd.set_buffer(0.0)
+            return
+        if getattr(c.current_stream, "kind", "live") != "live":
+            # VOD (movie/episode): "behind live" is meaningless — the top
+            # strip becomes a real playback-position readout instead.
+            self.osd.update_live_stats(c.video_size(), None)
+            self.osd.set_buffer(c.playback_fraction() or 0.0)
             return
         behind = c.seconds_behind_live()
         self.osd.update_live_stats(c.video_size(), behind)

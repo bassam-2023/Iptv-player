@@ -108,7 +108,11 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
 - **Title bar (`titlebar.py`, frameless window chrome):** `#TitleBar` (40px,
   spans the whole app above the sidebar), `#TitleAppName`/`#TitleSep`/
   `#TitleProfile`, drawn glyphs via `icons.win_icon(kind)` (min/max/restore/
-  close) on `WinMin`/`WinMax`/`WinClose`. Drag = `TitleBar.drag_requested` →
+  close) on `WinMin`/`WinMax`/`WinClose`. The three window buttons are
+  **46×40, square, contiguous, flush to the top-right corner** (native
+  Windows caption-button footprint; login's close button matches) — a
+  deliberate usability override of the design's 34×28 rounded pills, which
+  read too small next to every other app's chrome. Drag = `TitleBar.drag_requested` →
   `MainWindow._on_titlebar_drag` (native move); double-click/buttons →
   `_toggle_maximize` (a **manual** full-`availableGeometry` resize, not real
   OS maximize — avoids the WM_NCCALCSIZE taskbar-overlap dance a frameless
@@ -234,6 +238,23 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   `video_container.skip_back_requested.connect(lambda: self._zap(-1))`) the
   same way it already connects `fullscreen_requested`/`pip_requested`, or the
   buttons render but do nothing when clicked.
+  **VOD mode** (`Stream.kind != "live"` — movies/episodes): `OsdBar.set_vod`
+  hides the live-only controls (Low-Latency pill — its profile reload would
+  restart the file from zero — and both channel-zap skip buttons), the delay
+  readout stays hidden (behind=None), and the top `BufferBar` strip becomes a
+  real playback-position readout (`controller.playback_fraction()`,
+  time-pos/duration) instead of buffer health. `NowPlayingCard.set_live(False)`
+  hides the pulsing LIVE chip. MainWindow's `_vod_mode` also hides the live
+  `#ChannelBrowser` column (the movie isn't one of its channels); playing a
+  live channel or clicking sidebar "Live TV" restores it — and the
+  fullscreen/PiP exit paths must keep respecting `_vod_mode` when re-showing
+  `left_panel`. `_play_media` always wraps the Movie/Episode in a `Stream`
+  shim (`kind="vod"/"series"`, display name via `_vod_display_title`) —
+  Episode has no `.name`, and passing it raw crashes `controller.load`.
+  QSS gotcha baked into `OSD_STYLE`: once `QSlider::groove` is styled,
+  `::add-page` MUST be styled too (transparent) or Qt paints an opaque black
+  bar to the right of the handle; the slider widget itself also needs
+  `background: transparent`.
 - **Overlays:** `#ZapBanner`, `#ReconnectPanel`/`#ReconnectText`/`ReconnectRetry`,
   `#Toast`.
 - **TV Guide (`epg_guide.py`, custom-painted from tokens):** page header
@@ -260,7 +281,21 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   horizontally-scrolling `#ChipScroll` of `GenreChip`s (fixed to natural width so
   long provider labels never crush), detail `#DetailPoster`/
   `#DetailTitle`/`#DetailMeta`/`#DetailSynopsis`/`#CastName`, series
-  `#EpisodeRow`/`#EpisodeTitle`/`#EpisodePlot`/`SeasonTab`. `SeriesDetail` now
+  `#EpisodeRow`/`#EpisodeTitle`/`#EpisodePlot`/`SeasonTab`. The library header
+  carries a `QLineEdit#LibrarySearch` (leading magnifier, debounced 250ms)
+  that filters the **whole loaded list** by `clean_name()` match — it's also
+  the only way to reach titles past the MAX_CARDS grid cap; the count label
+  flips to "N of M titles" while filtering. Detail pages have download
+  affordances: MovieDetail's fifth `#DetailIconBtn` (download glyph) and a
+  flat 32px `#EpisodeDownloadBtn` on every `#EpisodeRow`; both emit
+  `download_requested` up through `MoviesPage`/`SeriesPage` to
+  `MainWindow._download_media` (save-file dialog → `download.py`'s
+  `DownloadDialog`, a modeless `#SettingsCard`-styled progress card whose
+  QThread streams to `path + ".part"` and renames on success; MainWindow
+  warns first when something is playing — the account is max_connections=1
+  and a download occupies the slot like a stream). `Episode.series_name` is
+  stamped by `SeriesDetail.set_series` via `dataclasses.replace()` (models
+  are frozen dataclasses — never setattr them). `SeriesDetail` now
   also shows a synopsis (`#DetailSynopsis`, sourced from `plot`/`description`)
   — the design's `seriesDetail()` has one, the app previously didn't build
   the label at all. **Every** wide provider-text label in this file

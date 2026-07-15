@@ -12,6 +12,8 @@ from __future__ import annotations
 import base64
 import datetime
 import logging
+import os
+import re
 import sys
 import time
 
@@ -21,6 +23,7 @@ from PySide6.QtGui import QColor, QCursor, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -60,6 +63,7 @@ from .home_page import HomePage
 from .icons import category_icon, favorite_icon, nav_icon, placeholder_pixmap
 from .login import ProfileDialog
 from .textfmt import clean_name
+from .download import DownloadDialog
 from .titlebar import TitleBar
 from .update_dialog import UpdateDialog
 from .video_container import VideoContainer
@@ -245,6 +249,12 @@ class MainWindow(QMainWindow):
         self._channels: list[Stream] = []
         self._channel_generation = 0
         self._is_fullscreen = False
+        # True while a movie/episode plays: the live channel browser is
+        # hidden (it lists live channels, not the playing item) and the OSD
+        # drops its live-only controls. Cleared by playing a live channel or
+        # explicitly navigating to Live TV from the sidebar.
+        self._vod_mode = False
+        self._downloads: list[DownloadDialog] = []  # keep-alive for modeless dialogs
         self._icon_cache: dict[str, QPixmap] = {}
         self._icon_session = requests.Session()
         self._cat_icon = category_icon()
@@ -485,7 +495,7 @@ class MainWindow(QMainWindow):
         h.edit_profile_requested.connect(self._edit_profile)
         h.remove_profile_requested.connect(self._remove_current_profile)
         h.continue_requested.connect(self._on_home_continue)
-        h.live_tv_requested.connect(self._show_player)
+        h.live_tv_requested.connect(self._on_live_tv_nav)
         h.channel_chosen.connect(self._on_home_channel_chosen)
         h.category_opened.connect(self._on_search_category)
         h.search_index_requested.connect(self._load_search_index)
@@ -496,11 +506,13 @@ class MainWindow(QMainWindow):
         mp.category_requested.connect(self._load_movies_category)
         mp.info_requested.connect(self._open_movie_detail)
         mp.play_requested.connect(self._play_media)
+        mp.download_requested.connect(self._download_media)
         sp = h.series_page
         sp.load_requested.connect(self._load_series)
         sp.category_requested.connect(self._load_series_category)
         sp.info_requested.connect(self._open_series_detail)
         sp.play_requested.connect(self._play_media)
+        sp.download_requested.connect(self._download_media)
         h.favorite_toggled.connect(self._toggle_featured_favorite)
         h.format_changed.connect(self._set_stream_format)
         h.low_latency_changed.connect(self._on_settings_low_latency)
@@ -731,13 +743,88 @@ class MainWindow(QMainWindow):
             on_error=lambda _e: None,
         )
 
+    def _vod_display_title(self, item) -> str:
+        """Human title for a playing movie/episode (used by the now-playing
+        card, OSD label and download filenames)."""
+        if hasattr(item, "season"):  # Episode
+            series = getattr(item, "series_name", "")
+            tag = f"S{item.season:02d}E{item.episode:02d}"
+            title = clean_name(item.title)
+            if series and title:
+                return f"{series} — {tag} · {title}"
+            return f"{tag} · {title}" if title else tag
+        return clean_name(item.name)
+
     def _play_media(self, item) -> None:
         """Play a VOD movie / episode through the existing player (not live)."""
         if hasattr(item, "season"):  # Episode
             url = self._client.build_series_url(item)
         else:  # Movie
             url = self._client.build_vod_url(item)
-        self.controller.load(item, url)
+        # Wrap in a Stream shim: the controller/OSD/now-playing pipeline reads
+        # .name (Episode has none — passing it raw used to AttributeError
+        # inside controller.load) and .kind drives the VOD presentation
+        # (no LIVE chip, no live-only OSD controls, progress on the top bar).
+        shim = Stream(
+            id=item.id,
+            name=self._vod_display_title(item),
+            category=getattr(item, "category", ""),
+            icon=getattr(item, "icon", None),
+            kind="series" if hasattr(item, "season") else "vod",
+        )
+        self.controller.load(shim, url)
+        self._show_player()
+        self._set_vod_presentation(True)
+
+    def _download_media(self, item) -> None:
+        """Download a movie/episode to disk (file picker → background stream
+        with its own modeless progress dialog)."""
+        if hasattr(item, "season"):  # Episode
+            url = self._client.build_series_url(item)
+        else:  # Movie
+            url = self._client.build_vod_url(item)
+        title = self._vod_display_title(item)
+        ext = (getattr(item, "container", None) or "mp4").lstrip(".")
+        safe = re.sub(r'[\\/:*?"<>|]+', " ", title).strip() or "download"
+        suggested = os.path.join(
+            os.path.join(os.path.expanduser("~"), "Downloads"), f"{safe}.{ext}"
+        )
+        # The account allows a single connection: a download occupies it just
+        # like a playing stream, so warn before starting one during playback.
+        if self.controller.current_stream is not None:
+            answer = QMessageBox.question(
+                self,
+                "Download while playing?",
+                "Your IPTV account allows one connection at a time.\n"
+                "Downloading now may interrupt playback, or the download "
+                "may fail until you stop watching.\n\nStart the download anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Save download as", suggested, f"Video (*.{ext});;All files (*.*)"
+        )
+        if not path:
+            return
+        dialog = DownloadDialog(title, url, path, self)
+        self._downloads.append(dialog)  # parented too — list is belt & braces
+        dialog.show()
+
+    def _set_vod_presentation(self, on: bool) -> None:
+        """Hide/show the live channel browser around the video. The browser
+        lists live channels — leaving it up next to a playing movie reads as
+        if the movie were one of them."""
+        self._vod_mode = on
+        if not self._is_fullscreen and not self._is_pip:
+            self.left_panel.setVisible(not on)
+
+    def _on_live_tv_nav(self) -> None:
+        """Sidebar 'Live TV' while a movie plays: bring the channel browser
+        back so a channel can be picked (the movie keeps playing until then)."""
+        if self._vod_mode:
+            self._set_vod_presentation(False)
         self._show_player()
 
     # ------------------------------------------------------------------ #
@@ -1348,6 +1435,8 @@ class MainWindow(QMainWindow):
             self._play_stream(self._channels[row])
 
     def _play_stream(self, stream: Stream) -> None:
+        if self._vod_mode:
+            self._set_vod_presentation(False)
         url = self._client.build_url(stream, self._stream_format)
         self.controller.load(stream, url)
         self._config.state.last_stream_id = stream.id
@@ -1673,7 +1762,7 @@ class MainWindow(QMainWindow):
         self._is_fullscreen = on
         self._titlebar.setVisible(not on)
         self._home.set_chrome_visible(not on)
-        self.left_panel.setVisible(not on)
+        self.left_panel.setVisible(not on and not self._vod_mode)
         self.video_container.set_fullscreen(on)
         self._set_chrome_compact(on)
         self._layout_edge_grips()
@@ -1738,7 +1827,7 @@ class MainWindow(QMainWindow):
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
             self._titlebar.setVisible(True)
             self._home.set_chrome_visible(True)
-            self.left_panel.setVisible(True)
+            self.left_panel.setVisible(not self._vod_mode)
             if self._pre_pip_maximized:
                 self.show()
                 self._enter_maximized()

@@ -376,8 +376,11 @@ QProgressBar::chunk {{ background: {GRAD_ACCENT}; border-radius: 4px; }}
 #TitleAppName {{ color: {TEXT}; font-size: 12px; font-weight: 600; }}
 #TitleSep {{ color: {TITLE_SEP}; font-size: 12px; }}
 #TitleProfile {{ color: {TEXT_DIM}; font-size: 12px; font-weight: 500; }}
+/* Native caption-button look: 46x40 (set in code), square corners, flush to
+   the window's top-right — a deliberate usability override of the design's
+   smaller 34x28 rounded pills. */
 QPushButton#WinMin, QPushButton#WinMax, QPushButton#WinClose {{
-    background: transparent; border: none; border-radius: 7px; min-width: 0; padding: 0;
+    background: transparent; border: none; border-radius: 0; min-width: 0; padding: 0;
 }}
 QPushButton#WinMin:hover, QPushButton#WinMax:hover {{ background: {WHITE_HOVER}; }}
 QPushButton#WinClose:hover {{ background: rgba(255,77,109,230); }}
@@ -447,6 +450,15 @@ QPushButton#GenreChip:hover {{ color: {TEXT_HI}; border-color: {ACCENT_LINE}; }}
 QPushButton#GenreChip:checked {{ color: #0A0C14; background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
 #ChipScroll {{ background: transparent; border: none; }}
 #LibraryCount {{ color: {TEXT_DIM}; font-size: 13px; font-weight: 500; }}
+/* Library search box (Movies/Series header, right of the title) — same
+   family as the Live TV #Filter box. */
+QLineEdit#LibrarySearch {{
+    background: {CARD}; border: 1px solid {BORDER};
+    border-radius: 10px; padding: 8px 12px;
+    color: {TEXT}; font-size: 12.5px;
+    selection-background-color: {ACCENT};
+}}
+QLineEdit#LibrarySearch:focus {{ border: 1px solid {ACCENT}; }}
 #LibrarySortChip {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px; }}
 #LibrarySortChipText {{ color: {TEXT}; font-size: 12.5px; font-weight: 600; }}
 #DetailBackdrop {{ background: transparent; border: none; }}
@@ -491,6 +503,12 @@ QPushButton#DetailIconBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAI
 #EpisodeWatched {{ color: {OK}; font-size: 10px; font-weight: 600; }}
 #EpisodeResume {{ color: {ACCENT_HI}; font-size: 10px; font-weight: 600; }}
 #EpisodePlot {{ color: #9aa1b2; font-size: 12.5px; }}
+/* Flat per-episode download icon button (right side of an #EpisodeRow). */
+QPushButton#EpisodeDownloadBtn {{
+    background: transparent; border: none; border-radius: 8px;
+    min-width: 0; padding: 0;
+}}
+QPushButton#EpisodeDownloadBtn:hover {{ background: {WHITE_HOVER}; }}
 QPushButton#SeasonTab {{
     color: {TEXT_DIM}; background: transparent; border: 1px solid transparent;
     border-radius: 9px; padding: 8px 16px; font-size: 13px; font-weight: 600; min-width: 0;
@@ -971,9 +989,15 @@ QPushButton#OsdLowLat:checked {{ color: #ffffff; }}
    click target), just flattened to match. */
 QPushButton#OsdVolumeBtn {{ background: transparent; border: none; padding: 0; min-width: 0; }}
 QPushButton#OsdVolumeBtn:hover {{ background: transparent; border: none; }}
+/* The slider WIDGET itself must be transparent, and ::add-page (the groove
+   portion right of the handle) must be styled explicitly — once ::groove is
+   styled, an unstyled add-page renders as an opaque black bar after the
+   handle (classic Qt QSS gotcha). */
+QSlider {{ background: transparent; border: none; }}
 QSlider::groove:horizontal {{ height: 4px; background: rgba(255,255,255,46); border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 12px; margin: -4px 0; border-radius: 6px; background: #ffffff; }}
 QSlider::sub-page:horizontal {{ background: #E6EAF4; border-radius: 2px; }}
+QSlider::add-page:horizontal {{ background: transparent; border-radius: 2px; }}
 """
 
 

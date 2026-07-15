@@ -60,7 +60,7 @@ class ProfileDialog(QDialog):
         titlebar.setObjectName("TitleBar")
         titlebar.setFixedHeight(40)
         tb_row = QHBoxLayout(titlebar)
-        tb_row.setContentsMargins(14, 0, 6, 0)
+        tb_row.setContentsMargins(14, 0, 0, 0)  # close flush to the corner
         tb_row.setSpacing(10)
         tb_mark = QLabel()
         tb_mark.setPixmap(osd_icon("play", theme.ACCENT, 13).pixmap(QSize(13, 13)))
@@ -75,7 +75,8 @@ class ProfileDialog(QDialog):
         close_on_icon = win_icon("close", theme.WHITE, 12)
         tb_close.setIcon(close_off_icon)
         tb_close.setIconSize(QSize(12, 12))
-        tb_close.setFixedSize(34, 28)
+        # Native caption-button footprint, same as TitleBar's _WinButton.
+        tb_close.setFixedSize(46, 40)
         tb_close.setCursor(Qt.CursorShape.PointingHandCursor)
         tb_close.clicked.connect(self.reject)
         # Same white-glyph-on-hover swap as MainWindow's TitleBar (_WinButton)

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import html
 from collections.abc import Callable
+from dataclasses import replace
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -542,6 +544,7 @@ class MediaLibrary(QWidget):
         self._loader = logo_loader
         self._title_text = title
         self._cards: list[PosterTile] = []
+        self._all_items: list = []
         self._cols = 5
 
         self._banner = _FeaturedBanner(eyebrow, logo_loader)
@@ -589,6 +592,27 @@ class MediaLibrary(QWidget):
         head_row.addWidget(title, 0, Qt.AlignmentFlag.AlignBottom)
         head_row.addWidget(self._count, 0, Qt.AlignmentFlag.AlignBottom)
         head_row.addStretch(1)
+        # Library search: filters the whole loaded list (not just the visible
+        # MAX_CARDS slice), so it's also the only way to reach titles past the
+        # card cap. Debounced — rebuilding a grid of poster cards per
+        # keystroke is heavy.
+        self._search = QLineEdit()
+        self._search.setObjectName("LibrarySearch")
+        self._search.setPlaceholderText(f"Search {self._title_text.lower()}…")
+        self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(230)
+        self._search.addAction(
+            nav_icon("search", theme.TEXT_DIM, 14),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self._apply_search)
+        self._search.textChanged.connect(
+            lambda _t: self._search_timer.start()
+        )
+        head_row.addWidget(self._search)
         # Static "sort" affordance matching the design's header-right control —
         # this provider's API has no server-side sort, so it's visual only
         # (same "decorative, matches position/style" convention as the TV
@@ -662,6 +686,31 @@ class MediaLibrary(QWidget):
         self._chip_host.setMinimumWidth(total + 8)
 
     def set_items(self, items) -> None:
+        self._all_items = list(items)
+        if self._all_items:
+            featured = max(
+                self._all_items, key=lambda m: getattr(m, "rating", 0) or 0
+            )
+            self._banner.set_item(featured)
+        # A fresh item list means a fresh context (category switch / reload):
+        # clear any stale query without re-triggering the debounce timer.
+        self._search.blockSignals(True)
+        self._search.clear()
+        self._search.blockSignals(False)
+        self._rebuild_grid(self._all_items)
+
+    def _apply_search(self) -> None:
+        """Filter the full loaded list by the search text (display-name match,
+        same clean_name() normalization the cards themselves show)."""
+        query = self._search.text().strip().lower()
+        items = self._all_items
+        if query:
+            items = [
+                it for it in items if query in clean_name(it.name).lower()
+            ]
+        self._rebuild_grid(items)
+
+    def _rebuild_grid(self, items) -> None:
         while self._grid.count():
             item = self._grid.takeAt(0)
             if item.widget():
@@ -670,10 +719,11 @@ class MediaLibrary(QWidget):
         self._cards = []
         items = list(items)
         n = len(items)
-        self._count.setText(f"{n:,} title{'s' if n != 1 else ''}" if n else "")
-        if items:
-            featured = max(items, key=lambda m: getattr(m, "rating", 0) or 0)
-            self._banner.set_item(featured)
+        total = len(getattr(self, "_all_items", items))
+        if n and n != total:
+            self._count.setText(f"{n:,} of {total:,} titles")
+        else:
+            self._count.setText(f"{n:,} title{'s' if n != 1 else ''}" if n else "")
         # Only build cards for the first MAX_CARDS items: each card is a heavy
         # QFrame that also kicks off a logo-fetch worker, so an unbounded "All"
         # list (tens of thousands of items) would otherwise hang/crash the app.
@@ -767,6 +817,7 @@ class MovieDetail(QWidget):
     play_requested = Signal(object)
     item_chosen = Signal(object)
     back_requested = Signal()
+    download_requested = Signal(object)  # movie
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -839,12 +890,22 @@ class MovieDetail(QWidget):
         share_btn.setFixedSize(46, 46)
         share_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         share_btn.setToolTip("Share")
+        dl_btn = QPushButton()
+        dl_btn.setObjectName("DetailIconBtn")
+        dl_btn.setIcon(nav_icon("download", theme.TEXT_HI, 18))
+        dl_btn.setFixedSize(46, 46)
+        dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dl_btn.setToolTip("Download")
+        dl_btn.clicked.connect(
+            lambda: self._movie is not None and self.download_requested.emit(self._movie)
+        )
         self._secondary = QHBoxLayout()
         self._secondary.setSpacing(10)
         self._secondary.addWidget(play)
         self._secondary.addWidget(trailer)
         self._secondary.addWidget(plus_btn)
         self._secondary.addWidget(share_btn)
+        self._secondary.addWidget(dl_btn)
         self._secondary.addStretch(1)
 
         info_col = QVBoxLayout()
@@ -1034,6 +1095,7 @@ class MoviesPage(QWidget):
     category_requested = Signal(object)
     info_requested = Signal(object)        # movie -> fetch get_vod_info
     play_requested = Signal(object)        # movie -> tune/play
+    download_requested = Signal(object)    # movie -> save to disk
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1047,6 +1109,7 @@ class MoviesPage(QWidget):
         self.detail.play_requested.connect(self.play_requested)
         self.detail.item_chosen.connect(self.info_requested)
         self.detail.back_requested.connect(self._show_library)
+        self.detail.download_requested.connect(self.download_requested)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self.library)
@@ -1146,6 +1209,7 @@ class _Thumb(QWidget):
 
 class _EpisodeRow(QFrame):
     clicked = Signal(object)
+    download_requested = Signal(object)  # episode
 
     def __init__(self, episode, logo_loader=None, parent=None) -> None:
         super().__init__(parent)
@@ -1190,6 +1254,16 @@ class _EpisodeRow(QFrame):
         col.addLayout(title_row)
         col.addWidget(plot)
         col.addStretch(1)
+        dl_btn = QPushButton()
+        dl_btn.setObjectName("EpisodeDownloadBtn")
+        dl_btn.setIcon(nav_icon("download", theme.TEXT_FAINT, 16))
+        dl_btn.setIconSize(QSize(16, 16))
+        dl_btn.setFixedSize(32, 32)
+        dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dl_btn.setToolTip("Download episode")
+        # A child QPushButton consumes the press, so this never also triggers
+        # the row's own click-to-play mouseReleaseEvent.
+        dl_btn.clicked.connect(lambda: self.download_requested.emit(self._ep))
         more = QLabel()
         more.setPixmap(nav_icon("dots_vertical", theme.TEXT_FAINT, 18).pixmap(18, 18))
         row = QHBoxLayout(self)
@@ -1197,6 +1271,7 @@ class _EpisodeRow(QFrame):
         row.setSpacing(16)
         row.addWidget(thumb, 0, Qt.AlignmentFlag.AlignTop)
         row.addLayout(col, 1)
+        row.addWidget(dl_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(more, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -1210,6 +1285,7 @@ class _EpisodeRow(QFrame):
 class SeriesDetail(QWidget):
     play_requested = Signal(object)   # Episode
     back_requested = Signal()
+    download_requested = Signal(object)  # Episode
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1336,7 +1412,13 @@ class SeriesDetail(QWidget):
         self._title.setText(clean_name(series.name))
         details = (info or {}).get("info", {}) if isinstance(info, dict) else {}
         self._by_season = {}
+        sname = clean_name(series.name)
         for ep in episodes:
+            # Episode alone can't say which series it belongs to — the player
+            # overlay + download filenames need "Series — S01E03". Episode is
+            # a frozen dataclass, so stamp via replace(), not setattr.
+            if getattr(ep, "series_name", None) != sname:
+                ep = replace(ep, series_name=sname)
             self._by_season.setdefault(ep.season, []).append(ep)
         seasons = sorted(self._by_season)
         rating = details.get("rating") or getattr(series, "rating", None)
@@ -1427,6 +1509,7 @@ class SeriesDetail(QWidget):
         for ep in self._by_season.get(season, []):
             row = _EpisodeRow(ep, self._loader)
             row.clicked.connect(self.play_requested)
+            row.download_requested.connect(self.download_requested)
             self._ep_list.addWidget(row)
 
     def _resume_target(self):
@@ -1453,6 +1536,7 @@ class SeriesPage(QWidget):
     category_requested = Signal(object)
     info_requested = Signal(object)        # series -> fetch get_series_info
     play_requested = Signal(object)        # episode -> play
+    download_requested = Signal(object)    # episode -> save to disk
 
     def __init__(self, logo_loader: _LoaderT | None = None) -> None:
         super().__init__()
@@ -1465,6 +1549,7 @@ class SeriesPage(QWidget):
         self.library.play_requested.connect(self.info_requested)  # series can't play directly
         self.detail.play_requested.connect(self.play_requested)
         self.detail.back_requested.connect(self._show_library)
+        self.detail.download_requested.connect(self.download_requested)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self.library)

@@ -81,6 +81,10 @@ class Episode:
     duration: str | None = None
     plot: str | None = None
     icon: str | None = None  # thumbnail / movie_image
+    # Denormalized parent-series display name (the payload itself doesn't
+    # carry it) — stamped by SeriesDetail via dataclasses.replace() so the
+    # player overlay / download filename can say "Series — S01E03".
+    series_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
