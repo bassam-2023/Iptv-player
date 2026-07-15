@@ -844,6 +844,24 @@ QLabel#Toast {{
     border: 1px solid {ACCENT_LINE}; border-radius: 10px;
     padding: 9px 16px; font-size: 13px;
 }}
+
+/* ====================================================================== */
+/*  Provider-unreachable banner (full-width strip under the title bar)    */
+/* ====================================================================== */
+QFrame#NetBanner {{
+    background: rgba(255,77,109,26); border-bottom: 1px solid rgba(255,77,109,80);
+}}
+#NetBannerText {{ color: {LIVE_HI}; font-size: 13px; font-weight: 600; }}
+QPushButton#NetBannerRetry {{
+    color: {WHITE}; background: {GRAD_ACCENT}; border: none;
+    border-radius: 8px; padding: 6px 18px; font-size: 13px; font-weight: 700;
+}}
+QPushButton#NetBannerRetry:hover {{ background: {ACCENT_HI}; }}
+QPushButton#NetBannerClose {{
+    color: {TEXT_DIM}; background: transparent; border: none;
+    font-size: 14px; padding: 4px 8px;
+}}
+QPushButton#NetBannerClose:hover {{ color: {TEXT_HI}; }}
 """
 
 # OSD "~Ns behind" live-delay readout (text + broadcast icon) — a local
@@ -900,6 +918,16 @@ QPushButton#OsdVolumeBtn:hover {{ background: transparent; border: none; }}
 QSlider::groove:horizontal {{ height: 4px; background: rgba(255,255,255,46); border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 12px; margin: -4px 0; border-radius: 6px; background: #ffffff; }}
 QSlider::sub-page:horizontal {{ background: #E6EAF4; border-radius: 2px; }}
+/* VOD seek timeline: slightly taller than the volume track, violet fill —
+   reads as "the" scrubber rather than another volume-style control. */
+QSlider#SeekSlider::groove:horizontal {{
+    height: 5px; background: rgba(255,255,255,40); border-radius: 2px;
+}}
+QSlider#SeekSlider::handle:horizontal {{
+    width: 13px; margin: -4px 0; border-radius: 6px; background: #ffffff;
+}}
+QSlider#SeekSlider::sub-page:horizontal {{ background: {GRAD_ACCENT}; border-radius: 2px; }}
+QLabel#OsdTimeLabel {{ color: {TEXT}; }}
 """
 
 

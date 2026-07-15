@@ -12,12 +12,22 @@ is confirmed progressing again, regardless of how the stream came back.
 States:
 * **monitoring** — watch ``time-pos`` progress / ``core-idle`` / ``eof``. After a
   grace window (initial buffering), if no progress for ``stall_seconds`` while
-  not user-paused, or EOF, start reconnecting.
+  not user-paused, or EOF, start reconnecting. Buffering-aware: if playback
+  isn't progressing but mpv is paused-for-cache *and* the demuxer cache is
+  still growing (a live rebuffer with data actually flowing), that's not
+  treated as a stall — a separate buffering counter tracks it instead, and
+  only after ~30s of continuous buffering with no playback do we fall through
+  to the stall path and reconnect. Progress is forward-only: backward time-pos
+  jumps (a stream replaying old content) are counted instead, and 3 of them
+  trigger a "looping" reconnect; a 2nd loop-reconnect on the same load emits
+  ``unhealthy`` so the caller can switch source/format.
 * **reconnecting** — having issued a reload, keep polling: if playback is
   progressing for ``recover_ticks`` consecutive seconds → ``recovered`` and back
   to monitoring. Otherwise, once the current attempt's window elapses, issue the
   next reload with a longer backoff (1, 2, 4, 8, 16s capped). After
-  ``max_attempts`` give up → ``failed``.
+  ``max_attempts`` give up → ``failed``. Same buffering-awareness applies here:
+  a growing cache while paused-for-cache holds off the next reload (without
+  killing the fill in progress) for up to 20 extra seconds per attempt.
 """
 
 from __future__ import annotations
@@ -38,6 +48,9 @@ class ReconnectWatchdog(QObject):
     recovered = Signal()
     # gave up after max_attempts — UI shows "Channel unavailable"
     failed = Signal()
+    # stream keeps looping/replaying old content — caller should consider a
+    # different source/format
+    unhealthy = Signal()
 
     def __init__(
         self,
@@ -78,6 +91,20 @@ class ReconnectWatchdog(QObject):
         self._wait = 0
         self._attempt_window = 0
         self._last_time_pos: float | None = None
+        self._last_cache_duration: float | None = None
+        # Consecutive seconds of paused-for-cache buffering (with the cache
+        # still growing) while playback isn't progressing. Distinct from
+        # _stall_count so a live rebuffer doesn't get treated as a dead stream.
+        self._buffering_count = 0
+        # Per-attempt cap on how many extra seconds a growing cache can hold
+        # off the next reconnect attempt (reset per _issue_attempt).
+        self._reconnect_buffering_extra = 0
+        # Backward time-pos jumps seen while monitoring (a stream replaying
+        # old content jumps back each time it loops).
+        self._backjump_count = 0
+        # Loop-triggered reconnects per load (reset only in start(), so a
+        # loop → recover → loop cycle on the same URL still escalates).
+        self._loop_reconnects = 0
 
         self._poll = QTimer(self)
         self._poll.setInterval(1000)
@@ -89,7 +116,17 @@ class ReconnectWatchdog(QObject):
     def start(self) -> None:
         """Enable monitoring (call once playback is the active state)."""
         self._enabled = True
+        self._loop_reconnects = 0  # fresh load (possibly a new URL/format)
         self.reset()
+
+    @property
+    def is_reconnecting(self) -> bool:
+        """True while a reconnect attempt is in progress (read-only).
+
+        Named distinctly from the ``reconnecting`` Signal above (which is
+        already used elsewhere as a Qt signal) to avoid shadowing it.
+        """
+        return self._reconnecting
 
     def stop(self) -> None:
         """Disable monitoring and cancel any pending reconnect."""
@@ -113,6 +150,10 @@ class ReconnectWatchdog(QObject):
         self._grace = self.grace_seconds
         self._wait = 0
         self._last_time_pos = None
+        self._last_cache_duration = None
+        self._buffering_count = 0
+        self._reconnect_buffering_extra = 0
+        self._backjump_count = 0
         if was_reconnecting:
             self.recovered.emit()
         if self._enabled and not self._poll.isActive():
@@ -134,19 +175,57 @@ class ReconnectWatchdog(QObject):
         time_pos = self._read("time_pos")
         eof = bool(self._read("eof_reached", False))
         idle = bool(self._read("core_idle", False))
+        paused_for_cache = bool(self._read("paused_for_cache", False))
+        cache_duration = self._read("demuxer_cache_duration")
+        try:
+            cache_duration = float(cache_duration) if cache_duration is not None else None
+        except (TypeError, ValueError):
+            cache_duration = None
+        cache_growing = (
+            cache_duration is not None
+            and self._last_cache_duration is not None
+            and cache_duration > self._last_cache_duration + 0.05
+        )
+        self._last_cache_duration = cache_duration
+        # Forward-only: a backward jump is NOT progress — a looping stream
+        # (silent reconnect replaying old panel-buffer content) jumps time-pos
+        # backwards each cycle and must not look healthy.
         progressing = (
             time_pos is not None
             and self._last_time_pos is not None
-            and time_pos != self._last_time_pos
+            and time_pos > self._last_time_pos + 0.01
         )
+        jumped_back = (
+            time_pos is not None
+            and self._last_time_pos is not None
+            and time_pos < self._last_time_pos - 1.0
+        )
+        if jumped_back and not self._reconnecting:
+            log.warning(
+                "Watchdog: time-pos jumped backwards %.1fs → %.1fs.",
+                self._last_time_pos,
+                time_pos,
+            )
         self._last_time_pos = time_pos
 
         if self._reconnecting:
-            self._tick_reconnecting(paused, progressing, idle, eof)
+            # Reloads legitimately jump time-pos backwards — don't count those.
+            self._tick_reconnecting(paused, progressing, idle, eof, paused_for_cache, cache_growing)
         else:
-            self._tick_monitoring(paused, progressing, idle, eof)
+            self._tick_monitoring(
+                paused, progressing, idle, eof, paused_for_cache, cache_growing, jumped_back
+            )
 
-    def _tick_monitoring(self, paused: bool, progressing: bool, idle: bool, eof: bool) -> None:
+    def _tick_monitoring(
+        self,
+        paused: bool,
+        progressing: bool,
+        idle: bool,
+        eof: bool,
+        paused_for_cache: bool,
+        cache_growing: bool,
+        jumped_back: bool,
+    ) -> None:
         if paused:
             self._stall_count = 0
             return
@@ -157,8 +236,43 @@ class ReconnectWatchdog(QObject):
             log.warning("Watchdog: EOF reached — reconnecting.")
             self._begin_reconnect()
             return
+        if jumped_back:
+            # A looping stream plays a few seconds forward between jumps, so
+            # this counter is only cleared on (re)load / confirmed recovery —
+            # NOT on ordinary forward progress.
+            self._backjump_count += 1
+            if self._backjump_count >= 3:
+                log.warning(
+                    "Watchdog: %d backward time-jumps — stream is looping, reconnecting.",
+                    self._backjump_count,
+                )
+                self._backjump_count = 0
+                self._loop_reconnects += 1
+                if self._loop_reconnects >= 2:
+                    log.warning(
+                        "Watchdog: stream looped %d times this load — flagging unhealthy.",
+                        self._loop_reconnects,
+                    )
+                    # Caller may switch source/format (start()/load() resets us).
+                    self.unhealthy.emit()
+                self._begin_reconnect()
+            return
         if progressing and not idle:
             self._stall_count = 0
+            self._buffering_count = 0
+            return
+        # Not progressing. If mpv is paused-for-cache and the cache is still
+        # growing, data is flowing — this is a live rebuffer, not a dead
+        # stream. Track it separately and only escalate after a long buffer.
+        if paused_for_cache and cache_growing:
+            self._buffering_count += 1
+            if self._buffering_count >= 30:
+                log.warning(
+                    "Watchdog: buffering %ds with no playback (cache still "
+                    "growing) — treating as stalled, reconnecting.",
+                    self._buffering_count,
+                )
+                self._begin_reconnect()
             return
         self._stall_count += 1
         if self._stall_count >= self.stall_seconds:
@@ -169,7 +283,15 @@ class ReconnectWatchdog(QObject):
             )
             self._begin_reconnect()
 
-    def _tick_reconnecting(self, paused: bool, progressing: bool, idle: bool, eof: bool) -> None:
+    def _tick_reconnecting(
+        self,
+        paused: bool,
+        progressing: bool,
+        idle: bool,
+        eof: bool,
+        paused_for_cache: bool,
+        cache_growing: bool,
+    ) -> None:
         # Don't fight a user pause while we're mid-reconnect; just wait it out.
         if paused:
             return
@@ -181,10 +303,19 @@ class ReconnectWatchdog(QObject):
                 self._attempt = 0
                 self._stall_count = 0
                 self._progress_count = 0
+                self._buffering_count = 0
+                self._backjump_count = 0
                 self._grace = self.grace_seconds
                 self.recovered.emit()
             return
-        # Not progressing yet — wait out this attempt's window, then try again.
+        # Not progressing yet. A growing cache while paused-for-cache means a
+        # buffer fill is in progress — don't kill it with another reload, but
+        # only for up to 20 extra seconds per attempt.
+        if paused_for_cache and cache_growing and self._reconnect_buffering_extra < 20:
+            self._reconnect_buffering_extra += 1
+            self._progress_count = 0
+            return
+        # Wait out this attempt's window, then try again.
         self._progress_count = 0
         self._wait += 1
         if self._wait >= self._attempt_window:
@@ -213,6 +344,7 @@ class ReconnectWatchdog(QObject):
         self._attempt_window = self.recovery_window + backoff
         self._wait = 0
         self._progress_count = 0
+        self._reconnect_buffering_extra = 0
         log.info(
             "Watchdog: reconnect attempt %d (reload; watch %ds for recovery).",
             self._attempt,

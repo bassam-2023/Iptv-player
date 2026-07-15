@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSlider,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -86,6 +87,39 @@ class BufferBar(QWidget):
             grad.setColorAt(1.0, QColor(theme.ACCENT_HI))
             p.fillRect(0, 0, width, self.height(), QBrush(grad))
         p.end()
+
+
+class _SeekSlider(QSlider):
+    """Timeline slider that jumps straight to the clicked position (a plain
+    QSlider only *pages* toward a groove click, which feels broken in a video
+    scrubber). Moving the value under the cursor before the default handling
+    means the press then grabs the handle, so click-and-drag scrubs naturally."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.setObjectName("SeekSlider")
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.maximum() > self.minimum():
+            self.setValue(
+                QStyle.sliderValueFromPosition(
+                    self.minimum(),
+                    self.maximum(),
+                    int(event.position().x()),
+                    self.width(),
+                )
+            )
+        super().mousePressEvent(event)
+
+
+def _fmt_time(seconds: float | None) -> str:
+    """``h:mm:ss`` (or ``m:ss`` under an hour) for the VOD position readout."""
+    if seconds is None or seconds < 0:
+        return "--:--"
+    s = int(seconds)
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
 def _dot_icon(color: str, diameter: int = 7, canvas: int = 13) -> QIcon:
@@ -134,10 +168,19 @@ class OsdBar(QWidget):
         self.btn_pause.setIconSize(self._osd_icon_size)
         self.btn_pause.setFixedSize(44, 44)
         self.btn_pause.setToolTip("Play/Pause (Space)")
-        # Skip-back / skip-forward (design's ctlBtn pair) are deliberately not
-        # added here — live TV has no seekable timeline (see BufferBar's
-        # docstring) and there's no "restart current programme" or "jump to
-        # live" hook on PlayerController to wire them to; see deferred notes.
+        # Skip-back / skip-forward (design's ctlBtn pair): VOD-only — live TV
+        # has no seekable timeline (see BufferBar's docstring), so these are
+        # hidden by set_live_mode() while a channel is playing.
+        self.btn_back = QPushButton(self)
+        self.btn_back.setIcon(osd_icon("skip_back"))
+        self.btn_back.setIconSize(self._osd_icon_size_sm)
+        self.btn_back.setFixedSize(38, 38)
+        self.btn_back.setToolTip("Back 10 seconds (←)")
+        self.btn_fwd = QPushButton(self)
+        self.btn_fwd.setIcon(osd_icon("skip_forward"))
+        self.btn_fwd.setIconSize(self._osd_icon_size_sm)
+        self.btn_fwd.setFixedSize(38, 38)
+        self.btn_fwd.setToolTip("Forward 10 seconds (→)")
         # A bare filled speaker glyph in the design (no button chrome), 17px —
         # kept as a real (flat-styled) QPushButton so the existing mute-toggle
         # click behaviour is unchanged; see #OsdVolumeBtn in OSD_STYLE.
@@ -211,13 +254,38 @@ class OsdBar(QWidget):
         self.btn_full.setFixedSize(38, 38)
         self.btn_full.setToolTip("Fullscreen (F)")
 
-        # Thin reactive buffer bar across the top of the control strip.
+        # Thin reactive buffer bar across the top of the control strip (live).
         self.buffer_bar = BufferBar(self)
+
+        # Seek timeline (VOD): position — scrubber — duration, in the strip
+        # where live mode shows the buffer bar. Hidden until a movie/episode
+        # is playing (see set_live_mode).
+        self.lbl_pos = QLabel("--:--", self)
+        self.lbl_pos.setObjectName("OsdTimeLabel")
+        self.lbl_pos.setFont(theme.mono(11, QFont.Weight.Medium))
+        self.lbl_dur = QLabel("--:--", self)
+        self.lbl_dur.setObjectName("OsdTimeLabel")
+        self.lbl_dur.setFont(theme.mono(11, QFont.Weight.Medium))
+        self.slider_seek = _SeekSlider(self)
+        self.slider_seek.setRange(0, 1000)
+        self._scrubbing = False
+        self._duration: float | None = None
+        seek_row = QHBoxLayout()
+        seek_row.setContentsMargins(16, 12, 16, 0)
+        seek_row.setSpacing(10)
+        seek_row.addWidget(self.lbl_pos)
+        seek_row.addWidget(self.slider_seek, 1)
+        seek_row.addWidget(self.lbl_dur)
+        self.seek_box = QWidget(self)
+        self.seek_box.setLayout(seek_row)
+        self.seek_box.hide()
 
         controls = QHBoxLayout()
         controls.setContentsMargins(16, 13, 16, 13)
         controls.setSpacing(12)
+        controls.addWidget(self.btn_back)
         controls.addWidget(self.btn_pause)
+        controls.addWidget(self.btn_fwd)
         controls.addLayout(vol_row)
         controls.addWidget(self.lbl_channel, 1)
         controls.addWidget(self.delay_box)
@@ -229,24 +297,32 @@ class OsdBar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.buffer_bar)
+        layout.addWidget(self.seek_box)
         layout.addLayout(controls)
+        self._live = True
         # Widgets to hide when the bar is too narrow (PiP/compact mode).
         # (delay_box has its own combined data+width+compact visibility rule —
-        # see _refresh_delay_box — so it isn't in this simple hide list.)
+        # see _refresh_delay_box; the skip pair, Low Latency pill and seek row
+        # combine compact with the live/VOD mode in _apply_mode.)
         self._compact_hidden = (
             self.slider_vol,
             self.lbl_channel,
-            self.btn_lowlat,
         )
 
         # Wire to controller / signals.
         self.btn_pause.clicked.connect(self._on_pause)
+        self.btn_back.clicked.connect(lambda: self._on_skip(-10))
+        self.btn_fwd.clicked.connect(lambda: self._on_skip(10))
         self.btn_mute.clicked.connect(self._on_mute)
         self.slider_vol.valueChanged.connect(self._on_volume)
         self.btn_lowlat.toggled.connect(self._on_lowlat)
         self.btn_pip.clicked.connect(self.pip_requested)
         self.btn_full.clicked.connect(self.fullscreen_requested)
+        self.slider_seek.sliderPressed.connect(self._on_seek_pressed)
+        self.slider_seek.sliderMoved.connect(self._on_seek_moved)
+        self.slider_seek.sliderReleased.connect(self._on_seek_released)
 
+        self._apply_mode()
         self.sync_from_controller()
 
     # -- state sync ----------------------------------------------------- #
@@ -287,12 +363,71 @@ class OsdBar(QWidget):
     def set_buffer(self, fraction: float) -> None:
         self.buffer_bar.set_fraction(fraction)
 
+    # -- live vs. VOD mode ----------------------------------------------- #
+    def set_live_mode(self, live: bool) -> None:
+        """Live TV: buffer bar + behind-live + Low Latency. VOD: seek
+        timeline + skip buttons (no live-only readouts)."""
+        if live == self._live:
+            return
+        self._live = live
+        if not live:
+            self._duration = None
+            self.lbl_pos.setText("--:--")
+            self.lbl_dur.setText("--:--")
+            self.slider_seek.setValue(0)
+        self._apply_mode()
+
+    def _apply_mode(self) -> None:
+        live = self._live
+        self.buffer_bar.setVisible(live)
+        self.seek_box.setVisible(not live)
+        for btn in (self.btn_back, self.btn_fwd):
+            btn.setVisible(not live and not self._compact)
+        self.btn_lowlat.setVisible(live and not self._compact)
+        self._refresh_delay_box()
+
+    def update_vod_stats(
+        self, size: tuple[int, int] | None, pos: float | None, dur: float | None
+    ) -> None:
+        """Refresh the VOD timeline (position/duration + slider) each tick."""
+        if size:
+            w, h = size
+            self.lbl_channel.setText(f"{self._channel_name}    {w}×{h}")
+        else:
+            self.lbl_channel.setText(self._channel_name)
+        self._duration = dur
+        self.lbl_dur.setText(_fmt_time(dur))
+        if not self._scrubbing:
+            self.lbl_pos.setText(_fmt_time(pos))
+            if pos is not None and dur:
+                self.slider_seek.blockSignals(True)
+                self.slider_seek.setValue(int(max(0.0, min(1.0, pos / dur)) * 1000))
+                self.slider_seek.blockSignals(False)
+
+    def _on_seek_pressed(self) -> None:
+        self._scrubbing = True
+        self._on_seek_moved(self.slider_seek.value())
+
+    def _on_seek_moved(self, value: int) -> None:
+        # Preview the target time under the handle while scrubbing.
+        if self._duration:
+            self.lbl_pos.setText(_fmt_time(value / 1000 * self._duration))
+
+    def _on_seek_released(self) -> None:
+        self._scrubbing = False
+        dur = self._duration or self._controller.duration()
+        if dur:
+            self._controller.seek_to(self.slider_seek.value() / 1000 * dur)
+
+    def _on_skip(self, seconds: float) -> None:
+        self._controller.seek(seconds)
+
     def set_compact(self, compact: bool) -> None:
         """Hide secondary controls so the bar fits a small PiP window."""
         self._compact = compact
         for w in self._compact_hidden:
             w.setVisible(not compact)
-        self._refresh_delay_box()
+        self._apply_mode()
 
     def _refresh_pause(self, paused: bool) -> None:
         self.btn_pause.setIcon(osd_icon("play" if paused else "pause"))
@@ -314,10 +449,15 @@ class OsdBar(QWidget):
         self.btn_lowlat.setIcon(_dot_icon(dot_color))
 
     def _refresh_delay_box(self) -> None:
-        """The "~Ns behind" readout only makes sense once there's live delay
-        data, and (like the Low Latency pill) drops out first in a narrow/
-        compact OSD."""
-        visible = self._delay_has_data and not self._compact and self.width() >= 520
+        """The "~Ns behind" readout only makes sense on live TV once there's
+        delay data, and (like the Low Latency pill) drops out first in a
+        narrow/compact OSD."""
+        visible = (
+            self._live
+            and self._delay_has_data
+            and not self._compact
+            and self.width() >= 520
+        )
         self.delay_box.setVisible(visible)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -628,9 +768,12 @@ class NowPlayingCard(QWidget):
         self.setMaximumWidth(440)
         self.hide()
 
-    def set_channel(self, name: str, logo: QPixmap | None = None) -> None:
+    def set_channel(
+        self, name: str, logo: QPixmap | None = None, live: bool = True
+    ) -> None:
         self._has_channel = bool(name)
         self._name.setText(clean_name(name))
+        self._live.setVisible(live)  # a movie/episode isn't "LIVE"
         if logo is not None and not logo.isNull():
             self.set_logo(logo)
         else:
@@ -741,13 +884,18 @@ class VideoContainer(QWidget):
         self._show_osd()
 
     # -- layout --------------------------------------------------------- #
-    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        self.video.setGeometry(self.rect())
+    def _place_osd(self) -> None:
+        """(Re)apply the OSD geometry — also needed outside resizeEvent, since
+        the bar grows a seek row in VOD mode (its sizeHint height changes)."""
         bar_h = self.osd.sizeHint().height()
         # Floating OSD: inset from the edges so it reads as a rounded card (the
         # redesign's floating control bar). PiP is too small for margins.
         m = 0 if getattr(self, "_pip", False) else 18
         self.osd.setGeometry(m, self.height() - bar_h - m, self.width() - 2 * m, bar_h)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self.video.setGeometry(self.rect())
+        self._place_osd()
         self.osd.raise_()
         self.channel_label.raise_()
         self.reconnect.raise_()
@@ -839,6 +987,7 @@ class VideoContainer(QWidget):
     def set_pip(self, on: bool) -> None:
         self._pip = on
         self.osd.set_compact(on)
+        self._place_osd()  # compact mode changes the bar's height
         if on:
             self.now_playing.hide()  # too small for the now-playing card
             self.gear_btn.hide()
@@ -922,11 +1071,15 @@ class VideoContainer(QWidget):
     # -- controller callbacks ------------------------------------------ #
     def _on_channel_changed(self, stream) -> None:
         name = getattr(stream, "name", "")
+        live = getattr(stream, "kind", "live") == "live"
+        self.osd.set_live_mode(live)
+        self._place_osd()  # the bar gains/loses the seek row between modes
         self.osd.set_channel_name(name)
         self.osd.sync_from_controller()
         if name:
             self.channel_label.flash(name)
-            self.now_playing.set_channel(name)  # logo + program fed by main window
+            # logo + program fed by main window; no LIVE chip on VOD
+            self.now_playing.set_channel(name, live=live)
             if not self._pip:
                 # Reveal the card now; _show_osd only reveals it on a hidden->shown
                 # transition, so a channel load while the OSD is already up needs an
@@ -943,8 +1096,14 @@ class VideoContainer(QWidget):
             self.osd.update_live_stats(None, None)
             self.osd.set_buffer(0.0)
             return
+        if not c.is_live:
+            # VOD: drive the seek timeline instead of the live readouts.
+            self.osd.update_vod_stats(c.video_size(), c.position(), c.duration())
+            return
         behind = c.seconds_behind_live()
         self.osd.update_live_stats(c.video_size(), behind)
-        # Buffer health relative to the active readahead target.
+        # Buffer health relative to the active readahead target. Uses the raw
+        # cache span, not seconds_behind_live(), which now includes live drift.
+        buffered = c.buffered_seconds()
         target = 3.0 if c.low_latency else 20.0
-        self.osd.set_buffer((behind / target) if behind else 0.0)
+        self.osd.set_buffer((buffered / target) if buffered else 0.0)

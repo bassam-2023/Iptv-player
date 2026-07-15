@@ -333,7 +333,14 @@ class XtreamClient:
                         container=(ep.get("container_extension") or None),
                         duration=(info.get("duration") or None),
                         plot=(info.get("plot") or None),
-                        icon=(info.get("movie_image") or info.get("cover_big") or None),
+                        # Panels disagree on the episode-still key.
+                        icon=(
+                            info.get("movie_image")
+                            or info.get("cover_big")
+                            or info.get("img")
+                            or info.get("cover")
+                            or None
+                        ),
                     )
                 )
         episodes.sort(key=lambda e: (e.season, e.episode))

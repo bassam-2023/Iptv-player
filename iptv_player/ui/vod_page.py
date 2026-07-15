@@ -645,9 +645,14 @@ class MediaLibrary(QWidget):
     def set_items(self, items) -> None:
         while self._grid.count():
             item = self._grid.takeAt(0)
-            if item.widget():
-                item.widget().setParent(None)
-                item.widget().deleteLater()
+            # Grab the widget ONCE: after setParent(None) the taken layout
+            # item no longer reports it (widget() -> None), so the chained
+            # item.widget().deleteLater() pattern raises mid-loop and leaves
+            # the rest of the old grid behind.
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
         self._cards = []
         items = list(items)
         n = len(items)
@@ -1117,7 +1122,7 @@ class _Thumb(QWidget):
 class _EpisodeRow(QFrame):
     clicked = Signal(object)
 
-    def __init__(self, episode, logo_loader=None, parent=None) -> None:
+    def __init__(self, episode, logo_loader=None, fallback_icon=None, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("EpisodeRow")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1127,7 +1132,12 @@ class _EpisodeRow(QFrame):
         progress = getattr(episode, "progress", None)
         in_progress = progress is not None and 0 < progress < 1
         self.setProperty("inProgress", in_progress)
-        thumb = _Thumb(episode.title, episode.duration, episode.icon, logo_loader, progress)
+        # Many panels omit per-episode stills — fall back to the series cover
+        # (the show's real art, not a fake) so rows aren't all gradient blocks.
+        thumb = _Thumb(
+            episode.title, episode.duration,
+            episode.icon or fallback_icon, logo_loader, progress,
+        )
         title_row = QHBoxLayout()
         title_row.setSpacing(9)
         title = QLabel(f"E{episode.episode}   ·   {clean_name(episode.title)}")
@@ -1184,6 +1194,7 @@ class SeriesDetail(QWidget):
         self.setObjectName("DashContent")
         self._loader = logo_loader
         self._by_season: dict[int, list] = {}
+        self._series_icon: str | None = None  # episode-thumb fallback art
 
         self._backdrop = _DetailBackdrop(340, logo_loader)
         back = QPushButton("‹  Back")
@@ -1294,6 +1305,7 @@ class SeriesDetail(QWidget):
     def set_series(self, series, info: dict, episodes) -> None:
         self._title.setText(clean_name(series.name))
         details = (info or {}).get("info", {}) if isinstance(info, dict) else {}
+        self._series_icon = getattr(series, "icon", None)
         self._by_season = {}
         for ep in episodes:
             self._by_season.setdefault(ep.season, []).append(ep)
@@ -1377,11 +1389,16 @@ class SeriesDetail(QWidget):
     def _show_season(self, season: int) -> None:
         while self._ep_list.count():
             it = self._ep_list.takeAt(0)
-            if it.widget():
-                it.widget().setParent(None)
-                it.widget().deleteLater()
+            # Grab the widget ONCE: after setParent(None) the taken layout
+            # item no longer reports it (widget() -> None), so the chained
+            # it.widget().deleteLater() pattern raises on the first row and
+            # eats exactly one episode per season click.
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
         for ep in self._by_season.get(season, []):
-            row = _EpisodeRow(ep, self._loader)
+            row = _EpisodeRow(ep, self._loader, fallback_icon=self._series_icon)
             row.clicked.connect(self.play_requested)
             self._ep_list.addWidget(row)
 

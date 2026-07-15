@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -129,11 +130,15 @@ class MainWindow(QMainWindow):
         self._client = client
         self._user_info = user_info or {}
         self._stream_format = config.player.stream_format or "ts"
+        # Channels force-switched to HLS after looping/failing on .ts
+        # (per-session, per-profile — cleared on profile switch).
+        self._hls_fallback_ids: set[int] = set()
 
         self._categories: list = []
         self._channels: list[Stream] = []
         self._channel_generation = 0
         self._is_fullscreen = False
+        self._net_error_active = False  # provider-unreachable banner state
         self._icon_cache: dict[str, QPixmap] = {}
         self._icon_session = requests.Session()
         self._cat_icon = category_icon()
@@ -294,6 +299,8 @@ class MainWindow(QMainWindow):
         root_col.setContentsMargins(0, 0, 0, 0)
         root_col.setSpacing(0)
         root_col.addWidget(self._titlebar)
+        self._net_banner = self._build_net_banner()
+        root_col.addWidget(self._net_banner)
         root_col.addWidget(self._home, 1)
         self.setCentralWidget(root)
 
@@ -309,6 +316,49 @@ class MainWindow(QMainWindow):
 
         self._refresh_home()
         self._update_title()
+
+    def _build_net_banner(self) -> QFrame:
+        """Full-width 'provider unreachable' strip under the title bar.
+
+        Hidden by default; shown by _on_net_error when a categories/channels
+        fetch fails (the empty-app case), hidden again on any successful load.
+        """
+        banner = QFrame()
+        banner.setObjectName("NetBanner")
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(16, 8, 12, 8)
+        row.setSpacing(12)
+
+        self._net_banner_text = QLabel("")
+        self._net_banner_text.setObjectName("NetBannerText")
+        btn_retry = QPushButton("Retry")
+        btn_retry.setObjectName("NetBannerRetry")
+        btn_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_retry.clicked.connect(self._retry_after_net_error)
+        btn_close = QPushButton("✕")
+        btn_close.setObjectName("NetBannerClose")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.clicked.connect(self._hide_net_banner)
+
+        row.addWidget(self._net_banner_text, 1)
+        row.addWidget(btn_retry)
+        row.addWidget(btn_close)
+        banner.hide()
+        return banner
+
+    def _show_net_banner(self, message: str) -> None:
+        self._net_error_active = True
+        self._net_banner_text.setText(message)
+        # Never over the video in fullscreen/PiP; reappears on exit if unresolved.
+        self._net_banner.setVisible(not self._is_fullscreen and not self._is_pip)
+
+    def _hide_net_banner(self) -> None:
+        self._net_error_active = False
+        self._net_banner.hide()
+
+    def _retry_after_net_error(self) -> None:
+        self._hide_net_banner()
+        self._load_categories()  # cascades: categories → restore/select → channels
 
     def _wire_home(self) -> None:
         h = self._home
@@ -354,7 +404,8 @@ class MainWindow(QMainWindow):
             self._home.set_continue(resume.name, subtitle)
             if getattr(resume, "icon", None):
                 self._home.set_continue_logo(resume.icon)
-            self._fetch_hero_epg(resume)
+            if getattr(resume, "kind", "live") == "live":
+                self._fetch_hero_epg(resume)  # EPG is meaningless for VOD
         else:
             self._home.set_continue(None)
         self._push_home_stats()
@@ -570,6 +621,9 @@ class MainWindow(QMainWindow):
         else:  # Movie
             url = self._client.build_vod_url(item)
         self.controller.load(item, url)
+        # Poster/still for the now-playing overlay (EPG doesn't apply to VOD).
+        if getattr(item, "icon", None):
+            self._load_card_logo(item.icon, self.video_container.now_playing.set_logo)
         self._show_player()
 
     # ------------------------------------------------------------------ #
@@ -791,6 +845,7 @@ class MainWindow(QMainWindow):
 
         self._favorites = [self._dict_to_stream(d) for d in load_favorites(profile.name)]
         self._fav_ids = {s.id for s in self._favorites}
+        self._hls_fallback_ids.clear()  # stream ids are per-provider
         self._load_recent(profile.name)
         self._search_index = None    # re-fetched lazily for the new account
         self._vod_loaded = False     # movies reload for the new account
@@ -932,6 +987,38 @@ class MainWindow(QMainWindow):
         self.controller.state_changed.connect(self.statusBar().showMessage)
         self.controller.hwdec_ok.connect(self._on_hwdec_ok)
         self.controller.hwdec_warning.connect(self._on_hwdec_warning)
+        self.controller.stream_unhealthy.connect(self._on_stream_unhealthy)
+
+    def _on_stream_unhealthy(self, stream: Stream) -> None:
+        """The .ts stream keeps looping/replaying old content — fall back to
+        the provider's HLS endpoint for this channel (fresh segments, near the
+        live edge) and retry once. If already on HLS, leave it to the existing
+        'Channel unavailable' overlay."""
+        current = self.controller.current_stream
+        if current is None or current.id != stream.id:
+            return  # user already zapped away
+        if self._stream_format == "m3u8" or stream.id in self._hls_fallback_ids:
+            return  # already on HLS — don't retry in a loop
+        self._hls_fallback_ids.add(stream.id)
+        log.warning(
+            "Stream %r (id=%s) unhealthy on .ts — falling back to HLS.",
+            stream.name,
+            stream.id,
+        )
+        self.statusBar().showMessage(
+            f"{stream.name}: stream unstable — switching to HLS…", 8000
+        )
+        # Deferred one event-loop turn: this handler can run BEFORE the
+        # overlay's own watchdog.failed slot (connection order), and retrying
+        # synchronously would let a stale "Channel unavailable" overlay be
+        # painted after the fresh load. Deferring lets every failed/unhealthy
+        # slot finish first; the retry's channel_changed then hides the overlay.
+        def _retry() -> None:
+            cur = self.controller.current_stream
+            if cur is not None and cur.id == stream.id:
+                self._play_stream(stream)
+
+        QTimer.singleShot(0, _retry)
 
     # ------------------------------------------------------------------ #
     # Updates (GitHub Releases)
@@ -981,6 +1068,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_categories(self, categories: list) -> None:
+        self._hide_net_banner()  # provider is answering again
         self._categories = categories
         self.list_cat.blockSignals(True)
         self.list_cat.clear()
@@ -1037,6 +1125,7 @@ class MainWindow(QMainWindow):
     def _on_streams(self, streams: list[Stream], gen: int) -> None:
         if gen != self._channel_generation:
             return  # a newer category selection superseded this fetch
+        self._hide_net_banner()  # provider is answering again
         self._channels = streams
         self._populate_channels(gen, f"{len(streams)} channels")
 
@@ -1079,7 +1168,8 @@ class MainWindow(QMainWindow):
             self._play_stream(self._channels[row])
 
     def _play_stream(self, stream: Stream) -> None:
-        url = self._client.build_url(stream, self._stream_format)
+        fmt = "m3u8" if stream.id in self._hls_fallback_ids else self._stream_format
+        url = self._client.build_url(stream, fmt)
         self.controller.load(stream, url)
         self._config.state.last_stream_id = stream.id
         if stream.category_id:
@@ -1331,7 +1421,9 @@ class MainWindow(QMainWindow):
             self.act_hls.blockSignals(False)
         self._home.set_format(fmt)
         current = self.controller.current_stream
-        if changed and current is not None:
+        # ts/m3u8 only applies to live URLs — don't rebuild a playing movie/
+        # episode into a bogus /live/ URL.
+        if changed and current is not None and getattr(current, "kind", "live") == "live":
             self._play_stream(current)
 
     @staticmethod
@@ -1372,6 +1464,7 @@ class MainWindow(QMainWindow):
             "P — Picture-in-Picture (small always-on-top window)\n"
             "M — mute\n"
             "Up / Down — previous / next channel (when the video has focus)\n"
+            "Left / Right — skip 10s back / forward (movies and episodes)\n"
             "Esc — exit fullscreen / PiP\n"
             "Double-click video — toggle fullscreen",
         )
@@ -1397,6 +1490,7 @@ class MainWindow(QMainWindow):
             self._home.show_live()
         self._is_fullscreen = on
         self._titlebar.setVisible(not on)
+        self._net_banner.setVisible(not on and self._net_error_active)
         self.statusBar().setVisible(not on)
         self._home.set_chrome_visible(not on)
         self.left_panel.setVisible(not on)
@@ -1434,6 +1528,7 @@ class MainWindow(QMainWindow):
             self._pre_pip_maximized = self._is_win_maximized
             self._pre_pip_geometry = self.normalGeometry()
             self._titlebar.setVisible(False)
+            self._net_banner.setVisible(False)
             self.statusBar().setVisible(False)
             self._home.set_chrome_visible(False)
             self.left_panel.setVisible(False)
@@ -1464,6 +1559,7 @@ class MainWindow(QMainWindow):
             self.video_container.set_pip(False)
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
             self._titlebar.setVisible(True)
+            self._net_banner.setVisible(self._net_error_active)
             self.statusBar().setVisible(True)
             self._home.set_chrome_visible(True)
             self.left_panel.setVisible(True)
@@ -1494,6 +1590,9 @@ class MainWindow(QMainWindow):
             self._zap(-1)
         elif key == Qt.Key.Key_Down:
             self._zap(1)
+        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and not self.controller.is_live:
+            # VOD only — live TS streams aren't seekable.
+            self.controller.seek(-10 if key == Qt.Key.Key_Left else 10)
         elif key == Qt.Key.Key_Escape:
             if self._is_fullscreen:
                 self._set_fullscreen(False)
@@ -1511,14 +1610,22 @@ class MainWindow(QMainWindow):
         msg = str(exc) if isinstance(exc, XtreamError) else f"{type(exc).__name__}: {exc}"
         self.statusBar().showMessage(msg)
         log.error("Network error: %s", msg)
+        host = (getattr(self._client, "host", "") or "").split("://")[-1].strip("/")
+        detail = msg if len(msg) <= 140 else msg[:137] + "…"
+        self._show_net_banner(
+            f"Can't reach the provider ({host}) — the server may be down.  {detail}"
+        )
 
     def closeEvent(self, event) -> None:  # noqa: N802
         # Persist last-watched channel + prefs.
         current_item = self.list_cat.currentItem()
         if current_item is not None and current_item.data(_ROLE_ID):
             self._config.state.last_category_id = current_item.data(_ROLE_ID)
-        if self.controller.current_stream is not None:
-            self._config.state.last_stream_id = self.controller.current_stream.id
+        current = self.controller.current_stream
+        # Live channels only: a movie/episode id would be restored as a live
+        # stream id at next launch and tune a random (or dead) channel.
+        if current is not None and getattr(current, "kind", "live") == "live":
+            self._config.state.last_stream_id = current.id
         try:
             save_config(self._config)
         except OSError:

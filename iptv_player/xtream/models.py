@@ -81,6 +81,14 @@ class Episode:
     duration: str | None = None
     plot: str | None = None
     icon: str | None = None  # thumbnail / movie_image
+    kind: str = "episode"
+
+    @property
+    def name(self) -> str:
+        """Playable items are handled generically via ``.name`` (player
+        controller, OSD, home page) — alias the episode title so an Episode
+        can flow through the same code paths as Stream/Movie."""
+        return self.title
 
 
 @dataclass(frozen=True, slots=True)
