@@ -1,17 +1,22 @@
 """Tiny programmatic line icons (no asset files) for list items.
 
 Drawn with QPainter so they're crisp, theme-tinted, and dependency-free.
+Every pixmap is rendered at the screen's devicePixelRatio (see ``_hidpi``), so
+glyphs and placeholder art stay sharp at 125/150/200% Windows scaling instead
+of being upscaled from a 1x bitmap.
 """
 
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QGuiApplication,
     QIcon,
     QLinearGradient,
     QPainter,
@@ -28,9 +33,30 @@ _DEFAULT = theme.TEXT_DIM
 _NAV = theme.TEXT_DIM  # sidebar glyph tint (reads on both idle + active rows)
 
 
-def _canvas(size: int) -> tuple[QPixmap, QPainter]:
-    pm = QPixmap(size, size)
+def device_pixel_ratio() -> float:
+    """The highest devicePixelRatio of any connected screen (1.0 without a
+    GUI app). Rendering at the highest ratio keeps art sharp on every monitor;
+    Qt downsamples cleanly on a lower-DPR screen."""
+    app = QGuiApplication.instance()
+    if app is None:
+        return 1.0
+    ratios = [s.devicePixelRatio() for s in QGuiApplication.screens()]
+    return max([1.0, *ratios])
+
+
+def _hidpi(width: float, height: float) -> QPixmap:
+    """A transparent pixmap of LOGICAL size width x height backed by
+    width*dpr x height*dpr device pixels. QPainter works in logical
+    coordinates on it (Qt applies the ratio), so drawing code is unchanged."""
+    dpr = device_pixel_ratio()
+    pm = QPixmap(max(1, round(width * dpr)), max(1, round(height * dpr)))
+    pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
+    return pm
+
+
+def _canvas(size: int) -> tuple[QPixmap, QPainter]:
+    pm = _hidpi(size, size)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     return pm, p
@@ -77,8 +103,10 @@ def channel_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     return QIcon(pm)
 
 
-def favorite_icon(color: str = theme.GOLD, size: int = 32) -> QIcon:
-    """A filled five-point star for the Favorites category."""
+def favorite_icon(color: str | None = None, size: int = 32) -> QIcon:
+    """A filled five-point star for the Favorites category (``theme.RATING``
+    by default — a star colour, not the GOLD 4K signal)."""
+    color = color or theme.RATING
     pm, p = _canvas(size)
     cx = cy = size / 2.0
     outer = size * 0.34
@@ -109,6 +137,11 @@ def _stroke(p: QPainter, color: str, width: float = 2.0) -> None:
 
 def nav_icon(kind: str, color: str = _NAV, size: int = 22) -> QIcon:
     """Return a small outline glyph for a sidebar item by ``kind``."""
+    return QIcon(_nav_icon(kind, color, size, device_pixel_ratio()))
+
+
+@lru_cache(maxsize=512)
+def _nav_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
     pm, p = _canvas(size)
     _stroke(p, color)
     s = size
@@ -357,7 +390,7 @@ def nav_icon(kind: str, color: str = _NAV, size: int = 22) -> QIcon:
         p.setBrush(QColor(color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(QRectF(s * 0.12, s * 0.12, s * 0.76, s * 0.76))
-        check_pen = QPen(QColor("#FFFFFF"))
+        check_pen = QPen(QColor(theme.WHITE))
         check_pen.setWidthF(2.0)
         check_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -430,11 +463,14 @@ def nav_icon(kind: str, color: str = _NAV, size: int = 22) -> QIcon:
 # --------------------------------------------------------------------------- #
 # Video OSD control glyphs (filled / stroked, no emoji)
 # --------------------------------------------------------------------------- #
-_OSD = "#E6EAF4"
+def osd_icon(kind: str, color: str | None = None, size: int = 18) -> QIcon:
+    """Filled/stroked control glyphs for the video OSD bar (default tint
+    ``theme.OSD_TEXT``)."""
+    return QIcon(_osd_icon(kind, color or theme.OSD_TEXT, size, device_pixel_ratio()))
 
 
-def osd_icon(kind: str, color: str = _OSD, size: int = 18) -> QIcon:
-    """Filled/stroked control glyphs for the video OSD bar."""
+@lru_cache(maxsize=256)
+def _osd_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
     pm, p = _canvas(size)
     s = size
     c = QColor(color)
@@ -557,6 +593,11 @@ def osd_icon(kind: str, color: str = _OSD, size: int = 18) -> QIcon:
 # --------------------------------------------------------------------------- #
 def win_icon(kind: str, color: str, size: int = 12) -> QIcon:
     """Small glyphs for the frameless window's min/max/close buttons."""
+    return QIcon(_win_icon(kind, color, size, device_pixel_ratio()))
+
+
+@lru_cache(maxsize=64)
+def _win_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
     pm, p = _canvas(size)
     _stroke(p, color, 1.3)
     s = size
@@ -590,8 +631,11 @@ def paint_hue_block(
     grad.setColorAt(0.0, QColor.fromHsl(hue, 150, 92))
     grad.setColorAt(1.0, QColor.fromHsl(hue, 140, 46))
     painter.fillRect(fill, QBrush(grad))
-    painter.setPen(QColor(255, 255, 255, 235))
-    font = QFont(theme.UI_FONT, font_px)
+    ink = QColor(theme.WHITE)
+    ink.setAlpha(235)
+    painter.setPen(ink)
+    font = QFont(theme.UI_FONT)
+    font.setPixelSize(max(1, int(round(font_px))))  # pixels, like the QSS
     font.setWeight(QFont.Weight.Bold)
     painter.setFont(font)
     painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignCenter), text)
@@ -600,9 +644,24 @@ def paint_hue_block(
 def placeholder_pixmap(
     name: str, size: QSize, radius: int = 12, font_px: int = 22
 ) -> QPixmap:
-    """A rounded gradient-block + initials pixmap for ``name``."""
-    pm = QPixmap(size)
-    pm.fill(Qt.GlobalColor.transparent)
+    """A rounded gradient-block + initials pixmap for ``name`` (rendered at
+    the screen's devicePixelRatio; logical size == ``size``)."""
+    w, h = size.width(), size.height()
+    if w * h <= 96 * 96:  # logos/avatars repeat per row — cache the small ones
+        return QPixmap(_small_placeholder(name, w, h, radius, font_px, device_pixel_ratio()))
+    return _render_placeholder(name, w, h, radius, font_px)
+
+
+@lru_cache(maxsize=1024)
+def _small_placeholder(
+    name: str, w: int, h: int, radius: int, font_px: int, _dpr: float
+) -> QPixmap:
+    return _render_placeholder(name, w, h, radius, font_px)
+
+
+def _render_placeholder(name: str, w: int, h: int, radius: int, font_px: int) -> QPixmap:
+    size = QSize(w, h)
+    pm = _hidpi(w, h)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     rect = QRectF(0, 0, size.width(), size.height())

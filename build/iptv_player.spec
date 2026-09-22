@@ -4,6 +4,7 @@
 # Build:  pyinstaller --noconfirm --clean --workpath build/work --distpath dist build/iptv_player.spec
 # Produces: dist/IPTVPlayer/IPTVPlayer.exe  (+ _internal/ with libmpv-2.dll)
 
+import glob
 import os
 
 # Paths in a .spec are resolved relative to the spec's folder, so anchor
@@ -12,6 +13,14 @@ ROOT = os.path.dirname(SPECPATH)  # noqa: F821 - SPECPATH injected by PyInstalle
 ICON = os.path.join(ROOT, "iptv_player", "resources", "app.ico")
 LIBMPV = os.path.join(ROOT, "libmpv-2.dll")
 RUN = os.path.join(ROOT, "run.py")
+FONT_DIR = os.path.join(ROOT, "iptv_player", "resources", "fonts")
+# theme._load_fonts registers every .ttf under iptv_player/resources/fonts at
+# runtime; without these the frozen app silently falls back to Segoe UI /
+# Consolas instead of the design's Hanken Grotesk / JetBrains Mono.
+FONTS = sorted(glob.glob(os.path.join(FONT_DIR, "*.ttf")) + glob.glob(os.path.join(FONT_DIR, "*.otf")))
+
+if not FONTS:
+    raise SystemExit(f"No bundled fonts found in {FONT_DIR} — the build would ship without them.")
 
 if not os.path.exists(LIBMPV):
     raise SystemExit(
@@ -24,7 +33,8 @@ a = Analysis(
     # libmpv is loaded at runtime via ctypes (not an import), so bundle it
     # explicitly. '.' lands it next to the bundled mpv.py so python-mpv finds it.
     binaries=[(LIBMPV, ".")],
-    datas=[(ICON, "iptv_player/resources")],
+    datas=[(ICON, "iptv_player/resources")]
+    + [(font, "iptv_player/resources/fonts") for font in FONTS],
     hiddenimports=["mpv"],
     hookspath=[],
     excludes=[

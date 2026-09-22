@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 # zero-width joiner + variation selectors that glue emoji sequences together
 _ZERO_WIDTH = "‍︎️"
@@ -28,6 +29,11 @@ def _is_symbol(ch: str) -> bool:
     return unicodedata.category(ch) in ("So", "Sk")
 
 
+# These are pure functions of the provider string, called on the same names
+# over and over (list builds, search, placeholder art), and clean_name is a
+# per-character unicodedata loop — memoize. Bounded so a huge catalogue can't
+# grow them without limit.
+@lru_cache(maxsize=65536)
 def clean_name(text: str) -> str:
     """Strip emoji / dingbats and tidy whitespace — for DISPLAY only."""
     if not text:
@@ -37,6 +43,7 @@ def clean_name(text: str) -> str:
     return cleaned or text.strip()
 
 
+@lru_cache(maxsize=16384)
 def initials(name: str, maxlen: int = 3) -> str:
     """A 2-3 letter uppercase call-sign for the placeholder block."""
     cleaned = clean_name(name)
@@ -50,15 +57,21 @@ def initials(name: str, maxlen: int = 3) -> str:
     return picked.upper() or "?"
 
 
+@lru_cache(maxsize=16384)
 def hue_for(name: str) -> int:
-    """A stable 0-359 hue derived from the name (deterministic across runs)."""
+    """A stable hue (0-29 or 170-359) derived from the name (deterministic across runs)."""
     base = clean_name(name) or name
     acc = 0
     for ch in base:
         acc = (acc * 31 + ord(ch)) & 0xFFFFFFFF
-    return acc % 360
+    # Skip the yellow-green band (~30-170): at the placeholder's lightness it
+    # renders as muddy olive/lime that fights the accent. The remaining 220deg
+    # (cyan -> blue -> violet -> magenta -> red-orange) keeps neighbours
+    # distinguishable while staying in the app's cool/violet family.
+    return (170 + acc % 220) % 360
 
 
+@lru_cache(maxsize=16384)
 def quality_of(name: str) -> str | None:
     """Best-effort quality chip key from a name: '4k' / 'hd' / None."""
     upper = f" {name.upper()} "

@@ -3,7 +3,14 @@
 A frozen-pane timeline: a sticky 30-minute time ruler (top), a frozen channel
 column (left), and a scrolling programme grid with an on-air highlight + a red
 "now" line. The three panes share scrollbars. Programme rows are custom-painted
-(not one QFrame per block) so a long channel list stays cheap.
+(not one QFrame per block) so a long channel list stays cheap: every canvas
+paints only the rows inside the exposed rect, with fonts/metrics built once.
+
+Interaction: clicking a channel (left column) or the programme that is on air
+tunes that channel; clicking any other programme opens a small detail card
+(title, times, description, "Watch channel"); double-clicking a row always
+tunes. Everything acts on RELEASE inside the same target, so a mis-click can
+be aborted by dragging off it — a stray click never steals the connection.
 
 Pure UI: it emits ``channel_chosen`` (tune) and ``epg_requested(stream_id)``
 (lazy, viewport-only); the main window does the read-only EPG fetch.
@@ -12,9 +19,10 @@ Pure UI: it emits ``channel_chosen`` (tune) and ``epg_requested(stream_id)``
 from __future__ import annotations
 
 import datetime
+import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -26,20 +34,22 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from . import theme
-from .icons import nav_icon, paint_hue_block
-from .textfmt import clean_name, hue_for, initials
+from .icons import nav_icon, placeholder_pixmap
+from .textfmt import clean_name
 
-PX_PER_MIN = 5.5
+PX_PER_MIN = 5.5          # minimum horizontal scale; widened to fill the pane
 COL_W = 222
 ROW_H = 66
 ROW_GAP = 8
@@ -49,6 +59,9 @@ BACK_MIN = 30
 FWD_MIN = 180
 TOTAL_MIN = BACK_MIN + FWD_MIN
 _TIMELINE_W = int(TOTAL_MIN * PX_PER_MIN)
+_BLOCK_H = 58              # programme block inside the 66px row
+_STALE_S = 20              # a fetch unanswered this long reads as "no data"
+_PULSE_MS = 90             # skeleton shimmer frame interval
 
 # Left-column layout inside COL_W: channel number, gap, logo, gap, name/sub.
 _COL_NUM_W = 28
@@ -64,25 +77,41 @@ def _tint(token: str, alpha: int) -> QColor:
     return c
 
 
-def _name_font() -> QFont:
-    """Channel name in the frozen column — design: weight 600 size 13px."""
-    f = QFont(theme.UI_FONT, 13)
-    f.setWeight(QFont.Weight.DemiBold)
-    return f
-
-
-def _title_font() -> QFont:
-    """Programme block title — design: weight 600 size 12.5px."""
+def _ui_font(px: int, weight: QFont.Weight) -> QFont:
+    """Body-family font sized in PIXELS (the design's unit) — point sizes
+    rendered the guide's names/titles ~30% too large."""
     f = QFont(theme.UI_FONT)
-    f.setPointSizeF(12.5)
-    f.setWeight(QFont.Weight.DemiBold)
+    f.setPixelSize(px)
+    f.setWeight(weight)
     return f
 
 
-def _sub_font() -> QFont:
-    f = QFont(theme.UI_FONT, 10)
-    f.setWeight(QFont.Weight.Medium)
-    return f
+class _Fonts:
+    """Every font + metric the canvases need, built once per guide."""
+
+    def __init__(self) -> None:
+        self.name = _ui_font(13, QFont.Weight.DemiBold)
+        self.name_fm = QFontMetrics(self.name)
+        self.sub = _ui_font(11, QFont.Weight.Medium)
+        self.sub_fm = QFontMetrics(self.sub)
+        self.title = _ui_font(13, QFont.Weight.DemiBold)
+        self.title_fm = QFontMetrics(self.title)
+        self.time = theme.mono(10, QFont.Weight.Medium)
+        self.num = theme.mono(11, QFont.Weight.DemiBold)
+        self.ruler = theme.mono(11, QFont.Weight.DemiBold)
+        self.ruler_fm = QFontMetrics(self.ruler)
+        self.now_tag = theme.mono(10, QFont.Weight.Bold)
+        self.now_tag_fm = QFontMetrics(self.now_tag)
+        self.note = theme.mono(10, QFont.Weight.Medium)
+
+
+def _row_span(rect: QRect, count: int) -> range:
+    """Row indices intersecting ``rect`` (paint culling)."""
+    if count <= 0:
+        return range(0)
+    first = max(0, rect.top() // ROW_STRIDE)
+    last = min(count - 1, rect.bottom() // ROW_STRIDE)
+    return range(first, last + 1)
 
 
 class _RulerCanvas(QWidget):
@@ -93,105 +122,231 @@ class _RulerCanvas(QWidget):
         self.setFixedSize(_TIMELINE_W, RULER_H)
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        g = self._g
+        f = g._fonts
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(theme.SURFACE))
-        p.setFont(theme.mono(11, QFont.Weight.DemiBold))
-        ws = self._g._window_start
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.fillRect(event.rect(), QColor(theme.SURFACE))
+        p.setFont(f.ruler)
+        ws = g._window_start
         first = ws - (ws % 1800)
         if first < ws:
             first += 1800
+        tick_pen = QPen(_tint(theme.WHITE, 30), 1)
+        label = QColor(theme.TEXT_DIM)
+        # "now" tag riding the ruler above the red now-line; half-hour
+        # labels it would cover are skipped
+        now = int(time.time())
+        nx = g._x_for(now)
+        tag = None
+        if 0 <= nx <= self.width():
+            now_text = _hhmm(now)
+            tw = f.now_tag_fm.horizontalAdvance(now_text) + 12
+            tag = QRectF(max(0.0, min(self.width() - tw, nx - tw / 2)), 7, tw, 18)
         t = first
         while t <= ws + TOTAL_MIN * 60:
-            x = (t - ws) / 60 * PX_PER_MIN
-            p.setPen(QPen(_tint(theme.WHITE, 30), 1))
-            p.drawLine(int(x), 8, int(x), RULER_H)
-            p.setPen(QColor(theme.TEXT_DIM))
-            p.setFont(theme.mono(11, QFont.Weight.DemiBold))
-            p.drawText(int(x) + 5, RULER_H - 10, _hhmm(t))
+            x = int(g._x_for(t))
+            p.setPen(tick_pen)
+            p.drawLine(x, 8, x, RULER_H)
+            if tag is None or not tag.adjusted(-4, 0, 4, 0).intersects(
+                QRectF(x + 5, 7, f.ruler_fm.horizontalAdvance("00:00"), 20)
+            ):
+                p.setPen(label)
+                p.drawText(x + 5, RULER_H - 10, _hhmm(t))
             t += 1800
-        # 1px bottom border, continuing the "Channel" corner cell's border
-        # across the whole ruler (design: rgba(255,255,255,.08)).
+        if tag is not None:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.LIVE))
+            p.drawRoundedRect(tag, 6, 6)
+            p.setPen(QColor(theme.WHITE))
+            p.setFont(f.now_tag)
+            p.drawText(tag, int(Qt.AlignmentFlag.AlignCenter), now_text)
+        # 1px bottom border; the "CHANNEL" corner cell carries the same
+        # hairline (#EpgCorner), so the header divider spans the full width.
         p.setPen(QPen(_tint(theme.WHITE, 20), 1))
         p.drawLine(0, RULER_H - 1, self.width(), RULER_H - 1)
         p.end()
 
 
 class _ColumnCanvas(QWidget):
+    """Frozen channel column. Click (release inside the same row) tunes."""
+
     def __init__(self, guide: "EpgGuide") -> None:
         super().__init__()
         self._g = guide
         self.setObjectName("EpgChannelCol")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
         self.setFixedWidth(COL_W)
+        self._press_row = -1
+
+    def _row_at(self, event) -> int:
+        y = event.position().y()
+        row = int(y // ROW_STRIDE)
+        return row if 0 <= y and (y % ROW_STRIDE) < ROW_H else -1
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        self._g._tune_row(int(event.position().y() // ROW_STRIDE))
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_row = self._row_at(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        row, self._press_row = self._press_row, -1
+        if event.button() == Qt.MouseButton.LeftButton and row >= 0 and row == self._row_at(event):
+            self._g._tune_row(row)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self._g._set_hover(self._row_at(event))
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._g._set_hover(-1)
+        super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        g = self._g
+        f = g._fonts
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillRect(self.rect(), QColor(theme.SURFACE))
-        name_font = _name_font()
-        fm = QFontMetrics(name_font)
-        num_font = theme.mono(11, QFont.Weight.DemiBold)
-        for i, ch in enumerate(self._g._channels):
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.fillRect(event.rect(), QColor(theme.SURFACE))
+        text_w = COL_W - _COL_TEXT_X - _COL_PAD_R
+        for i in _row_span(event.rect(), len(g._channels)):
+            ch = g._channels[i]
+            name = g._names[i]
             y = i * ROW_STRIDE
-            bs = _COL_LOGO
-            by = y + (ROW_H - bs) // 2
+            playing = ch.id == g._current_id
+            if i == g._hover_row or playing:
+                path = QPainterPath()
+                path.addRoundedRect(QRectF(4, y + 2, COL_W - 8, ROW_H - 4), 11, 11)
+                p.fillPath(path, _tint(theme.ACCENT, 34) if playing else _tint(theme.WHITE, 12))
+            if playing:
+                theme.draw_active_rail(p, QRect(0, y + 2, COL_W, ROW_H - 4))
             if ch.num:
-                p.setPen(QColor(theme.TEXT_FAINT))
-                p.setFont(num_font)
+                p.setPen(QColor(theme.ACCENT_HI if playing else theme.TEXT_FAINT))
+                p.setFont(f.num)
                 p.drawText(
-                    QRectF(0, y, _COL_NUM_W, ROW_H),
+                    QRectF(8, y, _COL_NUM_W, ROW_H),
                     int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                     str(ch.num),
                 )
-            block = QRectF(_COL_NUM_W + _COL_GAP, by, bs, bs)
-            path = QPainterPath()
-            # design's shared logo() helper uses a fixed 12px radius regardless
-            # of tile size (not proportional to the 38px box) -- matches the
-            # channel-tile/search-row logos elsewhere, not the 9px used by the
-            # unrelated programme blocks below.
-            path.addRoundedRect(block, 12, 12)
-            p.save()
-            p.setClipPath(path)
-            paint_hue_block(p, block, block, hue_for(ch.name), initials(ch.name), 13)
-            p.restore()
-            p.setPen(QColor(theme.TEXT_HI))
-            p.setFont(name_font)
-            name = fm.elidedText(
-                clean_name(ch.name),
-                Qt.TextElideMode.ElideRight,
-                COL_W - _COL_TEXT_X - _COL_PAD_R,
+            by = y + (ROW_H - _COL_LOGO) // 2
+            # cached per-name placeholder (same helper as every other logo
+            # fallback in the app, 12px radius)
+            p.drawPixmap(
+                _COL_NUM_W + _COL_GAP, by,
+                placeholder_pixmap(ch.name, QSize(_COL_LOGO, _COL_LOGO), 12, 13),
             )
-            p.drawText(_COL_TEXT_X, y + 28, name)
-            p.setPen(QColor(theme.TEXT_FAINT))
-            p.setFont(_sub_font())
-            p.drawText(_COL_TEXT_X, y + 45, "Live")
+            p.setPen(QColor(theme.TEXT_HI))
+            p.setFont(f.name)
+            p.drawText(
+                _COL_TEXT_X, y + 29,
+                f.name_fm.elidedText(name, Qt.TextElideMode.ElideRight, text_w),
+            )
+            p.setFont(f.sub)
+            if playing:
+                p.setPen(QColor(theme.ACCENT_HI))
+                sub = "Now playing"
+            else:
+                p.setPen(QColor(theme.TEXT_FAINT))
+                sub = g._now_title(ch.id) or "Live"
+            p.drawText(
+                _COL_TEXT_X, y + 46,
+                f.sub_fm.elidedText(sub, Qt.TextElideMode.ElideRight, text_w),
+            )
         p.end()
 
 
 class _GridCanvas(QWidget):
+    """Programme timeline. Click the on-air block (or double-click the row)
+    to tune; click any other block for its details; hover for a tooltip."""
+
     def __init__(self, guide: "EpgGuide") -> None:
         super().__init__()
         self._g = guide
         self.setObjectName("EpgGrid")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self._press: tuple[int, object] | None = None
+        self._hover_prog = None
 
+    # -- hit testing --------------------------------------------------- #
+    def _hit(self, pos) -> tuple[int, object]:
+        """(row, programme-or-None) under ``pos``; row -1 = in a gap."""
+        y = pos.y()
+        row = int(y // ROW_STRIDE)
+        if y < 0 or (y % ROW_STRIDE) >= ROW_H or not (0 <= row < len(self._g._channels)):
+            return -1, None
+        progs = self._g._programmes.get(self._g._channels[row].id) or []
+        x = pos.x()
+        for prog in progs:
+            if self._g._x_for(prog.start) <= x < self._g._x_for(prog.end):
+                return row, prog
+        return row, None
+
+    # -- mouse ----------------------------------------------------------- #
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        self._g._tune_row(int(event.position().y() // ROW_STRIDE))
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = self._hit(event.position())
 
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        press, self._press = self._press, None
+        if event.button() != Qt.MouseButton.LeftButton or press is None:
+            return
+        row, prog = self._hit(event.position())
+        if row < 0 or (row, prog) != press or prog is None:
+            return
+        now = time.time()
+        if prog.start <= now < prog.end:
+            self._g._tune_row(row)
+        else:
+            self._g._show_details(row, prog, self.mapToGlobal(event.position().toPoint()))
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            row, _prog = self._hit(event.position())
+            if row >= 0:
+                self._g._close_details()
+                self._g._tune_row(row)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        row, prog = self._hit(event.position())
+        self._g._set_hover(row)
+        if prog is not self._hover_prog:
+            self._hover_prog = prog
+            if row >= 0:
+                self.update(self._g._row_rect(row, self.width()))
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if prog is not None
+            else Qt.CursorShape.ArrowCursor
+        )
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._g._set_hover(-1)
+        if self._hover_prog is not None:
+            self._hover_prog = None
+            self.update()
+        super().leaveEvent(event)
+
+    def event(self, event) -> bool:  # noqa: A003
+        if event.type() == QEvent.Type.ToolTip:
+            row, prog = self._hit(event.pos())
+            if prog is not None:
+                QToolTip.showText(event.globalPos(), _prog_tooltip(prog), self)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().event(event)
+
+    # -- paint ------------------------------------------------------------ #
     def paintEvent(self, event) -> None:  # noqa: N802
+        g = self._g
+        f = g._fonts
+        clip = event.rect()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillRect(self.rect(), QColor(theme.APP_BG))
-        ws = self._g._window_start
+        p.fillRect(clip, QColor(theme.APP_BG))
+        ws = g._window_start
         now = int(time.time())
-        title_font = _title_font()
-        fm = QFontMetrics(title_font)
-
-        def x_for(ts: int) -> float:
-            return (ts - ws) / 60 * PX_PER_MIN
+        width = self.width()
 
         # faint 30-min gridlines
         first = ws - (ws % 1800)
@@ -200,84 +355,260 @@ class _GridCanvas(QWidget):
         t = first
         p.setPen(QPen(_tint(theme.WHITE, 10), 1))
         while t <= ws + TOTAL_MIN * 60:
-            x = int(x_for(t))
-            p.drawLine(x, 0, x, self.height())
+            x = int(g._x_for(t))
+            if clip.left() - 1 <= x <= clip.right() + 1:
+                p.drawLine(x, clip.top(), x, clip.bottom() + 1)
             t += 1800
 
-        for i, ch in enumerate(self._g._channels):
+        pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 4.2)
+        loading_visible = False
+        card = QColor(theme.CARD)
+        past_fill = _tint(theme.CARD, 150)
+        air_fill = _tint(theme.ACCENT, 46)
+        air_prog = _tint(theme.ACCENT, 41)
+        air_line = _tint(theme.ACCENT, 128)
+        hover_line = _tint(theme.ACCENT_HI, 170)
+        rest_line = _tint(theme.WHITE, 18)
+        hi, body, dim = QColor(theme.TEXT_HI), QColor(theme.TEXT), QColor(theme.TEXT_FAINT)
+        accent_hi = QColor(theme.ACCENT_HI)
+        for i in _row_span(clip, len(g._channels)):
+            ch = g._channels[i]
             y = i * ROW_STRIDE
-            progs = self._g._programmes.get(ch.id)
+            if i == g._hover_row:
+                p.fillRect(QRectF(clip.left(), y, clip.width(), ROW_H), _tint(theme.WHITE, 6))
+            progs = g._programmes.get(ch.id)
+            if progs is None and g._is_stale(ch.id):
+                progs = []
             if progs is None:
+                loading_visible = True
+                self._paint_skeleton(p, y, width, clip, pulse)
                 continue
             if not progs:
-                p.setPen(QColor(theme.TEXT_FAINT))
-                p.setFont(theme.mono(10))
-                p.drawText(12, y + ROW_H // 2 + 4, "No guide data")
+                self._paint_no_data(p, y, width, clip)
                 continue
             for prog in progs:
-                x1 = x_for(prog.start)
-                x2 = x_for(prog.end)
-                if x2 <= 0 or x1 >= self.width():
+                x1 = g._x_for(prog.start)
+                x2 = g._x_for(prog.end)
+                if x2 <= clip.left() or x1 >= clip.right() + 1 or x2 <= 0 or x1 >= width:
                     continue
                 x1c = max(0.0, x1)
-                # 58px-tall block centred in the 66px row (design: height 58,
-                # padding 9px 11px).
-                rect = QRectF(x1c + 2, y + 4, max(10.0, (x2 - x1c) - 4), 58)
+                rect = QRectF(x1c + 2, y + 4, max(6.0, (x2 - x1c) - 4), _BLOCK_H)
                 path = QPainterPath()
                 path.addRoundedRect(rect, 9, 9)
                 on_air = prog.start <= now < prog.end
-                p.fillPath(path, _tint(theme.ACCENT, 46) if on_air else QColor(theme.CARD))
+                past = prog.end <= now
+                p.fillPath(path, air_fill if on_air else (past_fill if past else card))
                 if on_air:
                     p.save()
                     p.setClipPath(path)
-                    fill_w = x_for(now) - (x1c + 2)
                     p.fillRect(
-                        QRectF(x1c + 2, y + 4, max(0.0, fill_w), 58),
-                        _tint(theme.ACCENT, 41),
+                        QRectF(rect.x(), rect.y(), max(0.0, g._x_for(now) - rect.x()), _BLOCK_H),
+                        air_prog,
                     )
                     p.restore()
-                p.setPen(
-                    QPen(_tint(theme.ACCENT, 128) if on_air else _tint(theme.WHITE, 18), 1)
-                )
+                hovered = prog is self._hover_prog
+                p.setPen(QPen(
+                    hover_line if hovered else (air_line if on_air else rest_line), 1
+                ))
                 p.drawPath(path)
+                if rect.width() < 34:
+                    continue  # a sliver: no room for text
                 p.save()
-                p.setClipRect(rect)
-                p.setPen(QColor(theme.TEXT_HI) if on_air else QColor(theme.TEXT))
-                p.setFont(title_font)
-                title = fm.elidedText(
-                    clean_name(prog.title),
-                    Qt.TextElideMode.ElideRight,
-                    int(rect.width()) - 22,
-                )
-                p.drawText(int(rect.x()) + 11, int(rect.y()) + 20, title)
-                p.setPen(QColor(theme.ACCENT_HI) if on_air else QColor(theme.TEXT_FAINT))
-                p.setFont(theme.mono(10, QFont.Weight.Medium))
+                p.setClipRect(rect.adjusted(1, 1, -1, -1))
+                p.setPen(hi if on_air or hovered else (dim if past else body))
+                p.setFont(f.title)
                 p.drawText(
-                    int(rect.x()) + 11,
-                    int(rect.y()) + 39,
+                    int(rect.x()) + 11, int(rect.y()) + 22,
+                    f.title_fm.elidedText(
+                        g._prog_title(prog), Qt.TextElideMode.ElideRight, int(rect.width()) - 22
+                    ),
+                )
+                p.setPen(accent_hi if on_air else dim)
+                p.setFont(f.time)
+                p.drawText(
+                    int(rect.x()) + 11, int(rect.y()) + 41,
                     f"{_hhmm(prog.start)} – {_hhmm(prog.end)}",
                 )
                 p.restore()
 
-        nx = x_for(now)
-        if 0 <= nx <= self.width():
+        nx = g._x_for(now)
+        if 0 <= nx <= width and clip.left() - 12 <= nx <= clip.right() + 12:
             # Soft glow behind the crisp now-line + dot (QSS has no
             # box-shadow; approximate with a wide translucent stroke and a
             # radial-gradient halo, design: 0 0 10px rgba(255,77,109,.7)).
-            glow_pen = QPen(_tint(theme.LIVE, 50), 8)
-            p.setPen(glow_pen)
-            p.drawLine(int(nx), 0, int(nx), self.height())
+            p.setPen(QPen(_tint(theme.LIVE, 50), 8))
+            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
             p.setPen(QPen(QColor(theme.LIVE), 2))
-            p.drawLine(int(nx), 0, int(nx), self.height())
-            halo = QRadialGradient(QPointF(nx, 4), 11)
-            halo.setColorAt(0.0, _tint(theme.LIVE, 140))
-            halo.setColorAt(1.0, _tint(theme.LIVE, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(halo))
-            p.drawEllipse(QPointF(nx, 4), 11, 11)
-            p.setBrush(QColor(theme.LIVE))
-            p.drawEllipse(QPointF(nx, 4), 6, 6)
+            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
+            if clip.top() <= 16:
+                halo = QRadialGradient(QPointF(nx, 4), 11)
+                halo.setColorAt(0.0, _tint(theme.LIVE, 140))
+                halo.setColorAt(1.0, _tint(theme.LIVE, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(halo))
+                p.drawEllipse(QPointF(nx, 4), 11, 11)
+                p.setBrush(QColor(theme.LIVE))
+                p.drawEllipse(QPointF(nx, 4), 6, 6)
         p.end()
+        g._set_pulsing(loading_visible)
+
+    def _paint_skeleton(self, p: QPainter, y: int, width: int, clip: QRect, pulse: float) -> None:
+        """Loading row: placeholder blocks (the on-air one ends a little past
+        now, then 30-min slots) with shimmering title/time bars."""
+        g = self._g
+        now = time.time()
+        slot = 1800
+        edges = [0.0]
+        t = (int(now) // slot + 1) * slot
+        while g._x_for(t) < width:
+            edges.append(g._x_for(t))
+            t += slot
+        edges.append(float(width))
+        block = _tint(theme.CARD, int(120 + 60 * pulse))
+        bar = _tint(theme.WHITE, int(10 + 12 * pulse))
+        for x1, x2 in zip(edges, edges[1:]):
+            if x2 <= clip.left() or x1 >= clip.right() + 1 or x2 - x1 < 12:
+                continue
+            rect = QRectF(x1 + 2, y + 4, (x2 - x1) - 4, _BLOCK_H)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 9, 9)
+            p.fillPath(path, block)
+            bw = min(rect.width() - 22, 150)
+            if bw > 16:
+                p.fillRect(QRectF(rect.x() + 11, rect.y() + 13, bw, 9), bar)
+                p.fillRect(QRectF(rect.x() + 11, rect.y() + 33, min(bw, 78), 7), bar)
+
+    def _paint_no_data(self, p: QPainter, y: int, width: int, clip: QRect) -> None:
+        """Channel without guide data: one quiet full-width block whose label
+        stays in view however far the timeline is scrolled."""
+        rect = QRectF(2, y + 4, width - 4, _BLOCK_H)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 9, 9)
+        p.fillPath(path, _tint(theme.CARD, 90))
+        pen = QPen(_tint(theme.WHITE, 22), 1, Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.drawPath(path)
+        p.setPen(QColor(theme.TEXT_FAINT))
+        p.setFont(self._g._fonts.note)
+        x = max(int(rect.x()) + 14, clip.left() + 14)
+        p.drawText(x, int(rect.y()) + _BLOCK_H // 2 + 4, "No guide data for this channel")
+
+
+class _PillButton(QFrame):
+    """A QSS-styled frame that clicks on a left release inside it (a
+    QPushButton can't lay out mixed body/mono labels). Exposes ``down``."""
+
+    clicked = Signal()
+
+    def __init__(self, object_name: str) -> None:
+        super().__init__()
+        self.setObjectName(object_name)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._pressed = False
+
+    def _set_down(self, down: bool) -> None:
+        if bool(self.property("down")) != down:
+            self.setProperty("down", down)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            self._set_down(True)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        fire = (
+            self._pressed and event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        )
+        self._pressed = False
+        self._set_down(False)
+        if fire:
+            self.clicked.emit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor if self.isEnabled()
+                else Qt.CursorShape.ArrowCursor
+            )
+            for w in (self, *self.findChildren(QLabel)):
+                w.style().unpolish(w)
+                w.style().polish(w)
+
+
+class _DetailCard(QFrame):
+    """Programme detail popover (future / past programmes)."""
+
+    watch = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("EpgPopup")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedWidth(340)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(6)
+        self._channel = QLabel("")
+        self._channel.setObjectName("EpgPopupChannel")
+        self._channel.setFont(theme.mono(10, QFont.Weight.Bold))
+        theme.track(self._channel, 1)
+        self._title = QLabel("")
+        self._title.setObjectName("EpgPopupTitle")
+        self._title.setWordWrap(True)
+        self._time = QLabel("")
+        self._time.setObjectName("EpgPopupTime")
+        self._time.setFont(theme.mono(11, QFont.Weight.Medium))
+        self._when = QLabel("")
+        self._when.setObjectName("EpgPopupWhen")
+        self._when.setFont(theme.mono(10, QFont.Weight.Bold))
+        self._desc = QLabel("")
+        self._desc.setObjectName("EpgPopupDesc")
+        self._desc.setWordWrap(True)
+        self._btn = QPushButton("  Watch channel")
+        self._btn.setObjectName("EpgPopupWatch")
+        self._btn.setIcon(nav_icon("live", theme.WHITE, 14))
+        self._btn.setIconSize(QSize(14, 14))
+        self._btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn.clicked.connect(self.watch)
+        lay.addWidget(self._channel)
+        lay.addWidget(self._title)
+        lay.addWidget(self._time)
+        lay.addWidget(self._when)
+        lay.addWidget(self._desc)
+        lay.addSpacing(6)
+        lay.addWidget(self._btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def show_for(self, channel: str, prog, pos: QPoint) -> None:
+        self._channel.setText(channel.upper())
+        self._title.setText(clean_name(prog.title) or "Untitled")
+        mins = max(0, int((prog.end - prog.start) // 60))
+        now = time.time()
+        if prog.end <= now:
+            when = "Ended"
+        else:
+            left = int((prog.start - now) // 60)
+            when = (
+                f"Starts in {left // 60}h {left % 60:02d}m" if left >= 60
+                else f"Starts in {max(1, left)} min"
+            )
+        self._time.setText(f"{_hhmm(prog.start)} – {_hhmm(prog.end)}  ·  {mins} min")
+        self._when.setText(when.upper())
+        desc = clean_name(getattr(prog, "description", "") or "")
+        self._desc.setText(desc)
+        self._desc.setVisible(bool(desc))
+        self.adjustSize()
+        screen = self.screen().availableGeometry() if self.screen() else None
+        x, y = pos.x() + 12, pos.y() + 12
+        if screen is not None:
+            x = min(x, screen.right() - self.width() - 8)
+            y = min(y, screen.bottom() - self.height() - 8)
+        self.move(x, y)
+        self.show()
 
 
 class EpgGuide(QWidget):
@@ -287,24 +618,32 @@ class EpgGuide(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("DashContent")
+        self._fonts = _Fonts()
         self._channels: list = []
+        self._names: list[str] = []
         self._programmes: dict[int, list] = {}
-        self._requested: set[int] = set()
-        self._window_start = int(time.time()) - BACK_MIN * 60
+        self._requested: dict[int, float] = {}   # stream_id -> request time
+        self._ppm = PX_PER_MIN
+        self._window_start = _window_start()
+        self._hover_row = -1
+        self._current_id: int | None = None
+        self._details: _DetailCard | None = None
+        self._details_row = -1
 
         self._ruler = _RulerCanvas(self)
         self._column = _ColumnCanvas(self)
         self._grid = _GridCanvas(self)
 
-        self._ruler_sa = _frozen_scroll(self._ruler, h_scroll=True)
+        self._ruler_sa = _frozen_scroll(self._ruler)
         self._ruler_sa.setFixedHeight(RULER_H)
-        self._col_sa = _frozen_scroll(self._column, v_scroll=True)
+        self._col_sa = _frozen_scroll(self._column)
         self._col_sa.setFixedWidth(COL_W)
         self._grid_sa = QScrollArea()
         self._grid_sa.setObjectName("EpgScroll")
         self._grid_sa.setWidgetResizable(False)
         self._grid_sa.setFrameShape(QScrollArea.Shape.NoFrame)
         self._grid_sa.setWidget(self._grid)
+        self._grid_sa.viewport().installEventFilter(self)
 
         corner = QLabel("CHANNEL")
         corner.setObjectName("EpgCorner")
@@ -312,11 +651,10 @@ class EpgGuide(QWidget):
         corner.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
 
         # ---- page header: title + date/count subtitle, a filter chip, and a
-        # caret-left/Now-pill/caret-right day-nav trio (visual only — this
-        # provider's EPG API has no date-scoped query, so day nav has no real
-        # data behind it; showing a different day's programmes here would be
-        # actively misleading, not just incomplete, so the carets are present
-        # to match the design but intentionally not wired to anything). ---- #
+        # caret-left / Now / caret-right trio. The provider's EPG has no
+        # date-scoped query, so the carets page the ~3.5h window by an hour
+        # and "Now" jumps back to the on-air slot (disabled when the whole
+        # window already fits). ---- #
         self._title = QLabel("TV Guide")
         self._title.setObjectName("EpgTitle")
         theme.track(self._title, -0.4)
@@ -328,10 +666,12 @@ class EpgGuide(QWidget):
         head_text.addWidget(self._title)
         head_text.addWidget(self._subtitle)
 
-        filter_chip = QWidget()
+        filter_chip = QFrame()
         filter_chip.setObjectName("EpgFilterChip")
+        filter_chip.setFixedHeight(34)
+        filter_chip.setToolTip("Channels from the list you're browsing in Live TV")
         fc_row = QHBoxLayout(filter_chip)
-        fc_row.setContentsMargins(13, 8, 13, 8)
+        fc_row.setContentsMargins(13, 0, 13, 0)
         fc_row.setSpacing(7)
         fc_icon = QLabel()
         fc_icon.setPixmap(nav_icon("funnel", theme.TEXT_DIM, 14).pixmap(14, 14))
@@ -340,10 +680,12 @@ class EpgGuide(QWidget):
         fc_row.addWidget(fc_icon)
         fc_row.addWidget(fc_label)
 
-        self._now_pill = QWidget()
-        self._now_pill.setObjectName("EpgNowPill")
+        self._now_pill = _PillButton("EpgNowBtn")
+        self._now_pill.setFixedHeight(34)
+        self._now_pill.setToolTip("Jump to what's on now")
+        self._now_pill.clicked.connect(self._scroll_to_now)
         now_row = QHBoxLayout(self._now_pill)
-        now_row.setContentsMargins(14, 8, 14, 8)
+        now_row.setContentsMargins(14, 0, 14, 0)
         now_row.setSpacing(6)
         self._now_label = QLabel("Now")
         self._now_label.setObjectName("EpgNowLabel")
@@ -352,25 +694,15 @@ class EpgGuide(QWidget):
         self._now_time.setFont(theme.mono(11))
         now_row.addWidget(self._now_label)
         now_row.addWidget(self._now_time)
-        day_prev = QPushButton()
-        day_prev.setObjectName("EpgNavBtn")
-        day_prev.setIcon(nav_icon("chevron_left", theme.TEXT_DIM, 14))
-        day_prev.setIconSize(QSize(14, 14))
-        day_prev.setFixedSize(34, 34)
-        day_prev.setCursor(Qt.CursorShape.PointingHandCursor)
-        day_prev.setToolTip("This provider only returns the current guide window")
-        day_next = QPushButton()
-        day_next.setObjectName("EpgNavBtn")
-        day_next.setIcon(nav_icon("chevron", theme.TEXT_DIM, 14))
-        day_next.setIconSize(QSize(14, 14))
-        day_next.setFixedSize(34, 34)
-        day_next.setCursor(Qt.CursorShape.PointingHandCursor)
-        day_next.setToolTip("This provider only returns the current guide window")
+        self._day_prev = self._nav_btn("chevron_left", "Earlier")
+        self._day_prev.clicked.connect(lambda: self._page(-1))
+        self._day_next = self._nav_btn("chevron", "Later")
+        self._day_next.clicked.connect(lambda: self._page(1))
         day_nav = QHBoxLayout()
         day_nav.setSpacing(5)
-        day_nav.addWidget(day_prev)
+        day_nav.addWidget(self._day_prev)
         day_nav.addWidget(self._now_pill)
-        day_nav.addWidget(day_next)
+        day_nav.addWidget(self._day_next)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 18)
@@ -380,8 +712,13 @@ class EpgGuide(QWidget):
         header.addWidget(filter_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addLayout(day_nav)
 
-        body = QWidget()
-        grid = QGridLayout(body)
+        # empty state (no channels yet) shown in place of the grid body
+        self._empty = QLabel("Loading channels…")
+        self._empty.setObjectName("EpgEmpty")
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._body = QWidget()
+        grid = QGridLayout(self._body)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(0)
         grid.addWidget(corner, 0, 0)
@@ -393,19 +730,78 @@ class EpgGuide(QWidget):
         outer.setContentsMargins(28, 24, 28, 0)
         outer.setSpacing(0)
         outer.addLayout(header)
-        outer.addWidget(body, 1)
+        outer.addWidget(self._body, 1)
+        outer.addWidget(self._empty, 1)
+        self._body.hide()
         self._refresh_header()
 
+        # Frozen panes follow the grid AND drive it back (a wheel over the
+        # channel column scrolls the whole guide instead of desyncing).
         hbar = self._grid_sa.horizontalScrollBar()
-        hbar.valueChanged.connect(self._ruler_sa.horizontalScrollBar().setValue)
+        rbar = self._ruler_sa.horizontalScrollBar()
+        hbar.valueChanged.connect(rbar.setValue)
+        rbar.valueChanged.connect(hbar.setValue)
+        hbar.rangeChanged.connect(lambda *_: self._sync_nav())
+        hbar.valueChanged.connect(lambda *_: self._sync_nav())
         vbar = self._grid_sa.verticalScrollBar()
-        vbar.valueChanged.connect(self._col_sa.verticalScrollBar().setValue)
+        cbar = self._col_sa.verticalScrollBar()
+        vbar.valueChanged.connect(cbar.setValue)
+        cbar.valueChanged.connect(vbar.setValue)
         vbar.valueChanged.connect(self._request_visible)
 
         self._tick = QTimer(self)
         self._tick.setInterval(30000)
         self._tick.timeout.connect(self._on_tick)
-        self._tick.start()
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(_PULSE_MS)
+        self._pulse.timeout.connect(self._grid.update)
+
+    def _nav_btn(self, icon: str, tip: str) -> QPushButton:
+        b = QPushButton()
+        b.setObjectName("EpgNavBtn")
+        b.setIcon(nav_icon(icon, theme.TEXT_DIM, 14))
+        b.setIconSize(QSize(14, 14))
+        b.setFixedSize(34, 34)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(tip)
+        return b
+
+    # -- geometry ------------------------------------------------------- #
+    def _x_for(self, ts: float) -> float:
+        return (ts - self._window_start) / 60 * self._ppm
+
+    def _row_rect(self, row: int, width: int) -> QRect:
+        return QRect(0, row * ROW_STRIDE, width, ROW_H)
+
+    def _relayout(self) -> None:
+        """Size the canvases: the timeline widens to fill the pane (never
+        narrower than PX_PER_MIN), and each frozen pane is padded by the
+        grid's scrollbar thickness so both scroll to the same maximum."""
+        vw = self._grid_sa.viewport().width()
+        if vw >= _TIMELINE_W:
+            self._ppm, tw = vw / TOTAL_MIN, vw  # exactly fills: no 1px scroll
+        else:
+            self._ppm, tw = PX_PER_MIN, _TIMELINE_W
+        rows_h = max(1, len(self._channels)) * ROW_STRIDE - ROW_GAP
+        pad_w = max(0, self._grid_sa.width() - vw)
+        pad_h = max(0, self._grid_sa.height() - self._grid_sa.viewport().height())
+        if self._grid.size() != QSize(tw, rows_h):
+            self._grid.setFixedSize(tw, rows_h)
+        self._ruler.setFixedSize(tw + pad_w, RULER_H)
+        self._column.setFixedSize(COL_W, rows_h + pad_h)
+        self._ruler.update()
+        self._grid.update()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._relayout()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self._grid_sa.viewport() and event.type() == QEvent.Type.Resize:
+            QTimer.singleShot(0, self._relayout)
+            if self.isVisible():  # a taller viewport reveals unrequested rows
+                QTimer.singleShot(0, self._request_visible)
+        return super().eventFilter(obj, event)
 
     # -- header -------------------------------------------------------- #
     def _refresh_header(self) -> None:
@@ -416,29 +812,110 @@ class EpgGuide(QWidget):
         self._subtitle.setText(f"{date} · {chans}" if chans else date)
         self._now_time.setText(now.strftime("%H:%M"))
 
+    def _sync_nav(self) -> None:
+        bar = self._grid_sa.horizontalScrollBar()
+        scrollable = bar.maximum() > 0
+        self._day_prev.setEnabled(scrollable and bar.value() > 0)
+        self._day_next.setEnabled(scrollable and bar.value() < bar.maximum())
+        self._now_pill.setEnabled(scrollable)
+
+    def _page(self, step: int) -> None:
+        bar = self._grid_sa.horizontalScrollBar()
+        bar.setValue(bar.value() + int(step * 60 * self._ppm))
+
+    def _scroll_to_now(self) -> None:
+        # on-air slot a little in from the left edge
+        x = self._x_for(time.time()) - 20 * self._ppm
+        self._grid_sa.horizontalScrollBar().setValue(max(0, int(x)))
+
     # -- data ---------------------------------------------------------- #
     def set_channels(self, channels) -> None:
-        self._channels = list(channels)
-        self._programmes = {}
-        self._requested = set()
-        self._window_start = int(time.time()) - BACK_MIN * 60
-        rows_h = max(1, len(self._channels)) * ROW_STRIDE - ROW_GAP
-        self._column.setFixedSize(COL_W, rows_h)
-        self._grid.setFixedSize(_TIMELINE_W, rows_h)
+        channels = list(channels)
+        same = [getattr(c, "id", None) for c in channels] == [c.id for c in self._channels]
+        self._channels = channels
+        self._names = [clean_name(c.name) for c in channels]
+        self._window_start = _window_start()
+        # keep guide data for channels still listed (reopening the guide
+        # doesn't refetch everything); drop the rest, plus empty results
+        # (a failed or blank fetch) so reopening the guide retries them
+        keep = {c.id for c in channels}
+        self._programmes = {k: v for k, v in self._programmes.items() if k in keep and v}
+        self._requested = {k: v for k, v in self._requested.items() if k in self._programmes}
+        self._hover_row = -1
+        self._close_details()
+        self._body.setVisible(bool(channels))
+        self._empty.setVisible(not channels)
+        self._relayout()
         self._refresh_header()
-        self._ruler.update()
         self._column.update()
-        self._grid.update()
+        if not same:
+            self._grid_sa.verticalScrollBar().setValue(0)
         QTimer.singleShot(0, self._request_visible)
 
     def set_programmes(self, stream_id: int, programmes) -> None:
-        self._programmes[stream_id] = list(programmes)
-        self._grid.update()
+        self._programmes[stream_id] = sorted(programmes, key=lambda pr: pr.start)
+        self._requested.setdefault(stream_id, time.time())
+        for row, ch in enumerate(self._channels):
+            if ch.id == stream_id:
+                self._grid.update(self._row_rect(row, self._grid.width()))
+                self._column.update(self._row_rect(row, COL_W))
+                break
+
+    def set_current(self, stream_id: int | None) -> None:
+        """Highlight the channel that is playing (accent row + rail)."""
+        if stream_id != self._current_id:
+            self._current_id = stream_id
+            self._column.update()
+
+    def _prog_title(self, prog) -> str:
+        return clean_name(prog.title) or "Untitled"  # clean_name is lru_cached
+
+    def _now_title(self, stream_id: int) -> str:
+        now = time.time()
+        for prog in self._programmes.get(stream_id) or ():
+            if prog.start <= now < prog.end:
+                return self._prog_title(prog)
+        return ""
+
+    def _is_stale(self, stream_id: int) -> bool:
+        t = self._requested.get(stream_id)
+        return t is not None and time.time() - t > _STALE_S
 
     # -- interaction --------------------------------------------------- #
     def _tune_row(self, row: int) -> None:
         if 0 <= row < len(self._channels):
             self.channel_chosen.emit(self._channels[row])
+
+    def _set_hover(self, row: int) -> None:
+        if row == self._hover_row:
+            return
+        for r in (self._hover_row, row):
+            if r >= 0:
+                self._grid.update(self._row_rect(r, self._grid.width()))
+                self._column.update(self._row_rect(r, COL_W))
+        self._hover_row = row
+
+    def _show_details(self, row: int, prog, global_pos: QPoint) -> None:
+        if self._details is None:
+            self._details = _DetailCard(self)
+            self._details.watch.connect(self._on_details_watch)
+        self._details_row = row
+        self._details.show_for(self._names[row], prog, global_pos)
+
+    def _close_details(self) -> None:
+        if self._details is not None and self._details.isVisible():
+            self._details.hide()
+
+    def _on_details_watch(self) -> None:
+        self._close_details()
+        self._tune_row(self._details_row)
+
+    def _set_pulsing(self, on: bool) -> None:
+        if on and self.isVisible():
+            if not self._pulse.isActive():
+                self._pulse.start()
+        elif self._pulse.isActive():
+            self._pulse.stop()
 
     def _request_visible(self) -> None:
         if not self._channels:
@@ -447,20 +924,41 @@ class EpgGuide(QWidget):
         height = self._grid_sa.viewport().height()
         first = max(0, top // ROW_STRIDE)
         last = min(len(self._channels) - 1, (top + height) // ROW_STRIDE + 1)
+        now = time.time()
         for i in range(first, last + 1):
             sid = self._channels[i].id
             if sid not in self._requested:
-                self._requested.add(sid)
+                self._requested[sid] = now
                 self.epg_requested.emit(sid)
 
     def _on_tick(self) -> None:
+        # roll the window forward once "now" drifts past its back margin
+        ws = _window_start()
+        if ws != self._window_start:
+            self._window_start = ws
         self._refresh_header()
         self._grid.update()
         self._ruler.update()
+        self._column.update()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self._tick.start()
+        self._on_tick()
+        QTimer.singleShot(0, self._relayout)
         QTimer.singleShot(0, self._request_visible)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._tick.stop()
+        self._pulse.stop()
+        self._close_details()
+
+
+def _window_start() -> int:
+    """Left edge of the timeline: BACK_MIN before now, floored to the half
+    hour so the first slot is whole (no clipped 'sliver' block)."""
+    return (int(time.time()) - BACK_MIN * 60) // 1800 * 1800
 
 
 def _hhmm(ts: int) -> str:
@@ -470,7 +968,20 @@ def _hhmm(ts: int) -> str:
         return ""
 
 
-def _frozen_scroll(widget: QWidget, h_scroll=False, v_scroll=False) -> QScrollArea:
+def _prog_tooltip(prog) -> str:
+    title = clean_name(prog.title) or "Untitled"
+    desc = clean_name(getattr(prog, "description", "") or "")
+    if len(desc) > 220:
+        desc = desc[:219] + "…"
+    head = f"<b>{_esc(title)}</b><br>{_hhmm(prog.start)} – {_hhmm(prog.end)}"
+    return head + (f"<br><br>{_esc(desc)}" if desc else "")
+
+
+def _esc(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _frozen_scroll(widget: QWidget) -> QScrollArea:
     sa = QScrollArea()
     sa.setObjectName("EpgScroll")
     sa.setWidgetResizable(False)

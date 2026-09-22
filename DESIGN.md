@@ -87,6 +87,69 @@ The single source of truth for how the app looks. **All** styling flows from
 - `theme.OSD_STYLE` — scoped stylesheet for the video OSD bar only.
 - `theme.GRAD_ACCENT`, `theme.GRAD_HERO` — gradient strings for `qlineargradient`.
 
+## Runtime theming, focus & shared infrastructure
+
+**Accent is switchable.** `theme.STYLESHEET` / `theme.OSD_STYLE` are *built* by
+`_build_stylesheet()` / `_build_osd_style()` from the current tokens.
+`theme.set_accent(key)` (keys in `theme.ACCENT_PRESETS`: violet, blue, cyan,
+magenta, orange — none of them a signal colour) rewrites `ACCENT`, `ACCENT_HI`,
+`ACCENT_DEEP`, `ACCENT_FILL`, `ACCENT_LINE`, `ACCENT_HOVER`, `ACCENT_PRESS`,
+`ACCENT_WASH` and the `GRAD_ACCENT*` gradients, then rebuilds both sheets.
+`main.py` applies the saved `cfg.ui.accent` *before* any widget exists; Settings
+re-applies it live (QSS-styled parts recolour at once, pre-rendered icons on the
+next launch). Consequences for new code:
+
+- Read tokens as `theme.X` at paint/construct time — never `from .theme import
+  ACCENT`, never an accent colour captured in a default argument.
+- Never spell an accent-derived `rgba(124,108,255,…)` literal in a sheet; use
+  the tokens so `set_accent()` reaches it.
+- Put new rules in the area's extension function appended to the sheet:
+  `_qss_core()`, `_qss_states()` (pressed / keyboard-focus), `_qss_live()`,
+  `_qss_home()`, `_qss_vod()`, `_qss_player()`, `_qss_startup()`.
+
+**New tokens.** `TEXT_SOFT` (between body and secondary), `TEXT_FAINT` raised to
+`#737B90` (≥4:1 on `CARD` — tertiary *content*), `TEXT_DISABLED` `#565D70`
+(disabled/decorative only, never content). `DANGER` / `DANGER_HI` /
+`DANGER_SOFT` / `DANGER_FILL` / `DANGER_LINE` for errors and destructive
+actions — **not** `LIVE`, which stays on-air only. `RATING` for rating stars.
+
+**Numbers:** `theme.mono(size)` takes **pixels** (same unit as QSS `font-size`).
+
+**Focus rings are keyboard-only.** Widgets get a `focusVisible` dynamic property
+while they hold focus that arrived by Tab/Backtab (not a click); style it as
+`#Thing[focusVisible="true"] { … }` in `_qss_states()` rather than `:focus`,
+which would also ring every clicked button.
+
+**Qt QSS gotchas seen in this codebase** (all verified):
+
+- A pseudo-state on the *ancestor* of a descendant selector is ignored —
+  `#Btn:disabled #Label` matches even when `#Btn` is enabled. Put a dynamic
+  property on the child and select on that.
+- A rule keyed on a parent's *dynamic property* (`#Row[selected="true"] #Name`)
+  doesn't restyle the child on change; set the property on the child too and
+  `unpolish`/`polish` it.
+- A selector-less `setStyleSheet("background: …")` on a container cascades to
+  every descendant and beats the app sheet — always use a selector.
+- A `QWidget` *subclass* paints its QSS background only with
+  `WA_StyledBackground`; a plain `QWidget` ignores QSS `padding` (use `QFrame`).
+
+**Images & threads.** `workers.run_async(fn, …, pool="image")` runs logo/poster
+downloads on a dedicated 6-thread pool so they never queue ahead of API calls;
+`workers.clear_image_queue()` drops queued image jobs (page switch, shutdown).
+Decode + downscale happens off the GUI thread as a `QImage`
+(`main_window._fetch_image`); only `QPixmap.fromImage` runs on the GUI thread.
+Generated art is DPR-aware (`icons._hidpi`, `icons.device_pixel_ratio()`) —
+allocate `size × dpr` device pixels and `setDevicePixelRatio(dpr)`.
+
+**Status contract (player).** `VideoContainer.show_status(text, busy)`,
+`clear_status()` and the idle state ("Pick a channel to start watching") are the
+only way to tell the user what the player is doing; `MainWindow._notify(text)`
+shows a brief notice (the video toast when the player is visible, otherwise the
+window notice). Never let a failure end in a silent black screen.
+
+**Text helpers** in `textfmt.py` are `lru_cache`d — call them freely.
+`hue_for()` returns hues in 0–29° or 170–359° (no olive/lime placeholders).
+
 ## Placeholders & names (`ui/textfmt.py`)
 
 Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. So:
@@ -187,12 +250,7 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   before assuming an unfamiliar objectName is dead.)
 - **Search/Settings:** `DashSearch`, `SearchResults`, `#SettingsCard`,
   `SettingsBtn`, `DangerBtn`.
-- **Player:** `#Filter`, list `::item:selected`. (`QFrame#GlassPanel` /
-  `QLabel#PanelHeader` rules still exist in `theme.STYLESHEET` but nothing
-  sets those objectNames any more since the Live TV column rebuild — see
-  above — leave the rules in place, they're harmless dead CSS, but don't
-  reuse them for new panels; `#SettingsCard` or a new semantic objectName is
-  the current convention.)
+- **Player:** `#Filter`, list `::item:selected`. The old `QFrame#GlassPanel` / `QLabel#PanelHeader` rules were removed with the rest of the dead CSS; use `#SettingsCard` or a new semantic objectName for new panels.
   **Now-playing overlay** `#NowPlayingCard` (+`#NowPlayingLogo`/
   `#NowPlayingName`/`#NowPlayingProgram`/`#NowPlayingTime`/
   `#NowPlayingProgress`, plus a `#LiveChipRed` — see the LIVE-indicator note

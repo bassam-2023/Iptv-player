@@ -84,6 +84,9 @@ class ReconnectWatchdog(QObject):
 
         self._enabled = False
         self._reconnecting = False
+        # Sticky give-up: set once max_attempts is exhausted, cleared only by
+        # start() (a fresh, user- or app-initiated load).
+        self._gave_up = False
         self._attempt = 0
         self._stall_count = 0
         self._progress_count = 0
@@ -120,6 +123,25 @@ class ReconnectWatchdog(QObject):
         self.reset()
 
     @property
+    def enabled(self) -> bool:
+        """True while monitoring (False when stopped or after giving up)."""
+        return self._enabled
+
+    @property
+    def gave_up(self) -> bool:
+        """True once reconnecting failed for good (until the next start())."""
+        return self._gave_up
+
+    def notify_ended(self) -> None:
+        """The player reported the stream ended / failed to open (mpv
+        end-file). Reconnect right away rather than waiting out the stall
+        detector; ignored while stopped, given up, or already reconnecting
+        (the current attempt's window handles it)."""
+        if self._enabled and not self._reconnecting:
+            log.warning("Watchdog: stream ended/failed (end-file) — reconnecting.")
+            self._begin_reconnect()
+
+    @property
     def is_reconnecting(self) -> bool:
         """True while a reconnect attempt is in progress (read-only).
 
@@ -132,6 +154,7 @@ class ReconnectWatchdog(QObject):
         """Disable monitoring and cancel any pending reconnect."""
         self._enabled = False
         self._reconnecting = False
+        self._gave_up = False
         self._poll.stop()
 
     def reset(self) -> None:
@@ -142,8 +165,11 @@ class ReconnectWatchdog(QObject):
         showing "Reconnecting…" overlay is cleared (we're no longer trying to
         recover the previous state).
         """
-        was_reconnecting = self._reconnecting
+        # A fresh cycle also retires a "gave up" state, so the failure panel
+        # can never outlive the state it describes.
+        was_reconnecting = self._reconnecting or self._gave_up
         self._reconnecting = False
+        self._gave_up = False
         self._attempt = 0
         self._stall_count = 0
         self._progress_count = 0
@@ -336,7 +362,12 @@ class ReconnectWatchdog(QObject):
         self._attempt += 1
         if self._attempt > self.max_attempts:
             log.error("Watchdog: giving up after %d attempts.", self.max_attempts)
+            # Terminal until the next start(): a later reset() (drift resync,
+            # Low Latency toggle) must not quietly re-arm polling and restart
+            # the whole reconnect cycle behind the "unavailable" panel.
             self._reconnecting = False
+            self._enabled = False
+            self._gave_up = True
             self._poll.stop()
             self.failed.emit()
             return

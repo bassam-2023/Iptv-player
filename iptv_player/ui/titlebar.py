@@ -58,6 +58,9 @@ class TitleBar(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("TitleBar")
+        # A QWidget subclass paints its QSS background/border only with
+        # WA_StyledBackground (else the #TitleBar hairline never draws).
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(40)
 
         row = QHBoxLayout(self)
@@ -67,6 +70,7 @@ class TitleBar(QWidget):
         row.setSpacing(10)
 
         mark = QLabel()
+        self._mark = mark
         mark.setPixmap(osd_icon("play", theme.ACCENT, 13).pixmap(QSize(13, 13)))
         self._name = QLabel("IPTV Player")
         self._name.setObjectName("TitleAppName")
@@ -85,6 +89,9 @@ class TitleBar(QWidget):
         self._btn_min = _WinButton("min", "WinMin")
         self._btn_max = _WinButton("max", "WinMax")
         self._btn_close = _WinButton("close", "WinClose", hover_color=theme.WHITE)
+        self._btn_min.setToolTip("Minimize")
+        self._btn_max.setToolTip("Maximize")
+        self._btn_close.setToolTip("Close")
         self._btn_min.clicked.connect(self.minimize_clicked)
         self._btn_max.clicked.connect(self.maximize_clicked)
         self._btn_close.clicked.connect(self.close_clicked)
@@ -105,6 +112,10 @@ class TitleBar(QWidget):
         kind = "restore" if maximized else "max"
         self._btn_max.set_kind_icon(win_icon(kind, theme.WIN_BTN, 12))
         self._btn_max.setToolTip("Restore" if maximized else "Maximize")
+
+    def refresh_theme(self) -> None:
+        """Re-draw the accent-tinted app mark after theme.set_accent()."""
+        self._mark.setPixmap(osd_icon("play", theme.ACCENT, 13).pixmap(QSize(13, 13)))
 
     # -- drag / double-click-to-maximize, actual work done by MainWindow -- #
     def mousePressEvent(self, event) -> None:  # noqa: N802

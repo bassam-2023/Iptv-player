@@ -61,6 +61,11 @@ class MpvGlWidget(QOpenGLWidget):
         self._proc_addr_fn = mpv.MpvGlGetProcAddressFn(_get_proc_address)
         self._render_ctx: "mpv.MpvRenderContext | None" = None
         self._shutting_down = False
+        # Coalesces mpv update callbacks: at most one queued repaint request
+        # at a time, so a briefly busy GUI thread (a big list rebuild) doesn't
+        # come back to a backlog of stale frame signals. A plain bool store is
+        # atomic under the GIL; worst case is one extra (harmless) repaint.
+        self._update_pending = False
 
         self.mpv = mpv.MPV(**mpv_options)
 
@@ -114,12 +119,14 @@ class MpvGlWidget(QOpenGLWidget):
     # ------------------------------------------------------------------ #
     def _on_mpv_update(self, *_args) -> None:
         """mpv render-thread callback: ask the GUI thread to repaint."""
-        if not self._shutting_down:
+        if not self._shutting_down and not self._update_pending:
+            self._update_pending = True
             self._frame_ready.emit()
 
     @Slot()
     def _request_update(self) -> None:
         """GUI thread: trigger a repaint (drain mpv even while minimized)."""
+        self._update_pending = False
         if self._render_ctx is None or self._shutting_down:
             return
         win = self.window()

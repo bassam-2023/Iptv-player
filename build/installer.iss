@@ -1,11 +1,11 @@
 ; Inno Setup script for IPTV Player.
 ; Build:  ISCC.exe /DMyAppVersion=1.2.3 build\installer.iss
-; (defaults to 1.0.0 if /DMyAppVersion is not passed)
+; (defaults to 2.0.0 if /DMyAppVersion is not passed)
 ; Produces: dist\installer\IPTVPlayer-Setup-<version>.exe
 
 #define MyAppName "IPTV Player"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "2.0.0"
 #endif
 #define MyAppExe "IPTVPlayer.exe"
 #define MyAppPublisher "bassam-2023"
@@ -41,6 +41,11 @@ RestartApplications=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
+[InstallDelete]
+; An update replaces the whole PyInstaller payload. Remove the previous one
+; first so modules/DLLs dropped by a newer build can't linger and be loaded.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#ProjRoot}\dist\IPTVPlayer\*"; DestDir: "{app}"; \
   Flags: recursesubdirs createallsubdirs ignoreversion
@@ -55,3 +60,8 @@ Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 ; on purpose so the app comes back up after an in-app update.
 Filename: "{app}\{#MyAppExe}"; Description: "Launch {#MyAppName}"; \
   Flags: nowait postinstall
+
+[UninstallDelete]
+; Log files the app writes (iptv.log*, crash.log). Settings, profiles and
+; favorites in %APPDATA%\IPTVPlayer are left alone on purpose.
+Type: filesandordirs; Name: "{localappdata}\IPTVPlayer\logs"

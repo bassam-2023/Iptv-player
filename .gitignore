@@ -4,7 +4,16 @@ config.toml
 *.toml.tmp
 iptv_player/favorites.json
 favorites.json
+iptv_player/profiles.json
+profiles.json
+iptv_player/recent.json
+recent.json
+iptv_player/progress.json
+progress.json
 *.json.tmp
+*.toml.*.tmp
+*.json.*.tmp
+*.bak
 
 # Native libmpv runtime (ship/download separately).
 libmpv-2.dll
