@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -45,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import theme
+from . import motion, theme
 from .icons import nav_icon, placeholder_pixmap
 from .textfmt import clean_name
 
@@ -373,12 +374,24 @@ class _GridCanvas(QWidget):
                 p.drawLine(x, clip.top(), x, clip.bottom() + 1)
             t += 1800
 
+        # The now-line runs BEHIND the (opaque) programme cards: it shows in
+        # the gutters and row gaps and never strikes through an on-air title.
+        # Only the ruler dot is painted on top, after the rows.
+        nx = g._x_for(now)
+        now_visible = 0 <= nx <= width and clip.left() - 12 <= nx <= clip.right() + 12
+        if now_visible:
+            # Soft glow behind the crisp line (QSS has no box-shadow; a wide
+            # translucent stroke, design: 0 0 10px rgba(255,77,109,.7)).
+            p.setPen(QPen(_tint(theme.LIVE, 50), 8))
+            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
+            p.setPen(QPen(QColor(theme.LIVE), 2))
+            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
+
         pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 4.2)
         loading_visible = False
-        card = QColor(theme.CARD)
-        past_fill = _tint(theme.CARD, 150)
-        air_fill = _tint(theme.ACCENT, 46)
-        air_prog = _tint(theme.ACCENT, 41)
+        # Card fills are pre-blended onto the row background (opaque), so
+        # the line underneath stays hidden. A hovered row has its own set.
+        fills = g._card_fills(False)
         air_line = _tint(theme.ACCENT, 128)
         hover_line = _tint(theme.ACCENT_HI, 170)
         rest_line = _tint(theme.WHITE, 18)
@@ -387,8 +400,11 @@ class _GridCanvas(QWidget):
         for i in _row_span(clip, len(g._channels)):
             ch = g._channels[i]
             y = i * ROW_STRIDE
+            row_fills = fills
             if i == g._hover_row:
                 p.fillRect(QRectF(clip.left(), y, clip.width(), ROW_H), _tint(theme.WHITE, 6))
+                row_fills = g._card_fills(True)
+            card, past_fill, air_fill, air_prog, none_fill = row_fills
             progs = g._programmes.get(ch.id)
             if progs is None and g._is_stale(ch.id):
                 progs = []
@@ -397,7 +413,7 @@ class _GridCanvas(QWidget):
                 self._paint_skeleton(p, y, width, clip, pulse)
                 continue
             if not progs:
-                self._paint_no_data(p, y, width, clip)
+                self._paint_no_data(p, y, width, clip, none_fill)
                 continue
             for prog in progs:
                 x1 = g._x_for(prog.start)
@@ -444,24 +460,16 @@ class _GridCanvas(QWidget):
                 )
                 p.restore()
 
-        nx = g._x_for(now)
-        if 0 <= nx <= width and clip.left() - 12 <= nx <= clip.right() + 12:
-            # Soft glow behind the crisp now-line + dot (QSS has no
-            # box-shadow; approximate with a wide translucent stroke and a
-            # radial-gradient halo, design: 0 0 10px rgba(255,77,109,.7)).
-            p.setPen(QPen(_tint(theme.LIVE, 50), 8))
-            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
-            p.setPen(QPen(QColor(theme.LIVE), 2))
-            p.drawLine(int(nx), clip.top(), int(nx), clip.bottom() + 1)
-            if clip.top() <= 16:
-                halo = QRadialGradient(QPointF(nx, 4), 11)
-                halo.setColorAt(0.0, _tint(theme.LIVE, 140))
-                halo.setColorAt(1.0, _tint(theme.LIVE, 0))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(halo))
-                p.drawEllipse(QPointF(nx, 4), 11, 11)
-                p.setBrush(QColor(theme.LIVE))
-                p.drawEllipse(QPointF(nx, 4), 6, 6)
+        if now_visible and clip.top() <= 16:
+            # the dot (radial-gradient halo) caps the line, over the cards
+            halo = QRadialGradient(QPointF(nx, 4), 11)
+            halo.setColorAt(0.0, _tint(theme.LIVE, 140))
+            halo.setColorAt(1.0, _tint(theme.LIVE, 0))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(halo))
+            p.drawEllipse(QPointF(nx, 4), 11, 11)
+            p.setBrush(QColor(theme.LIVE))
+            p.drawEllipse(QPointF(nx, 4), 6, 6)
         p.end()
         g._set_pulsing(loading_visible)
 
@@ -491,13 +499,13 @@ class _GridCanvas(QWidget):
                 p.fillRect(QRectF(rect.x() + 11, rect.y() + 13, bw, 9), bar)
                 p.fillRect(QRectF(rect.x() + 11, rect.y() + 33, min(bw, 78), 7), bar)
 
-    def _paint_no_data(self, p: QPainter, y: int, width: int, clip: QRect) -> None:
+    def _paint_no_data(self, p: QPainter, y: int, width: int, clip: QRect, fill: QColor) -> None:
         """Channel without guide data: one quiet full-width block whose label
         stays in view however far the timeline is scrolled."""
         rect = QRectF(2, y + 4, width - 4, _BLOCK_H)
         path = QPainterPath()
         path.addRoundedRect(rect, 9, 9)
-        p.fillPath(path, _tint(theme.CARD, 90))
+        p.fillPath(path, fill)
         pen = QPen(_tint(theme.WHITE, 22), 1, Qt.PenStyle.DashLine)
         p.setPen(pen)
         p.drawPath(path)
@@ -642,6 +650,7 @@ class EpgGuide(QWidget):
         self._current_id: int | None = None
         self._details: _DetailCard | None = None
         self._details_row = -1
+        self._fills_cache: dict[tuple, tuple[QColor, ...]] = {}
 
         self._ruler = _RulerCanvas(self)
         self._column = _ColumnCanvas(self)
@@ -656,7 +665,12 @@ class EpgGuide(QWidget):
         self._grid_sa.setWidgetResizable(False)
         self._grid_sa.setFrameShape(QScrollArea.Shape.NoFrame)
         self._grid_sa.setWidget(self._grid)
+        self._grid_sa.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # layout only, never a Tab stop
         self._grid_sa.viewport().installEventFilter(self)
+        # Wheel notches glide. A wheel over the channel column is handed to
+        # the grid (eventFilter), so ONE controller drives both panes.
+        motion.install_smooth_scroll(self._grid_sa)
+        self._col_sa.viewport().installEventFilter(self)
 
         corner = QLabel("CHANNEL")
         corner.setObjectName("EpgCorner")
@@ -740,7 +754,7 @@ class EpgGuide(QWidget):
         grid.addWidget(self._grid_sa, 1, 1)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 24, 28, 0)
+        outer.setContentsMargins(theme.PAGE_GUTTER, theme.PAGE_TOP, theme.PAGE_GUTTER, 0)
         outer.setSpacing(0)
         outer.addLayout(header)
         outer.addWidget(self._body, 1)
@@ -748,8 +762,7 @@ class EpgGuide(QWidget):
         self._body.hide()
         self._refresh_header()
 
-        # Frozen panes follow the grid AND drive it back (a wheel over the
-        # channel column scrolls the whole guide instead of desyncing).
+        # Frozen panes follow the grid AND drive it back.
         hbar = self._grid_sa.horizontalScrollBar()
         rbar = self._ruler_sa.horizontalScrollBar()
         hbar.valueChanged.connect(rbar.setValue)
@@ -786,6 +799,25 @@ class EpgGuide(QWidget):
     def _row_rect(self, row: int, width: int) -> QRect:
         return QRect(0, row * ROW_STRIDE, width, ROW_H)
 
+    def _card_fills(self, hovered: bool) -> tuple[QColor, ...]:
+        """Opaque programme-card fills (upcoming, past, on-air, on-air
+        elapsed, no-data) pre-blended onto the row background — plain or
+        hovered. Cached per accent (the accent can change at runtime)."""
+        key = (theme.APP_BG, theme.CARD, theme.ACCENT, hovered)
+        fills = self._fills_cache.get(key)
+        if fills is None:
+            base = _over(theme.APP_BG, theme.WHITE, 6) if hovered else QColor(theme.APP_BG)
+            air = _over(base, theme.ACCENT, 46)
+            fills = (
+                QColor(theme.CARD),
+                _over(base, theme.CARD, 150),
+                air,
+                _over(air, theme.ACCENT, 64),  # elapsed part: the in-card "now" cue
+                _over(base, theme.CARD, 90),
+            )
+            self._fills_cache[key] = fills
+        return fills
+
     def _relayout(self) -> None:
         """Size the canvases: the timeline widens to fill the pane (never
         narrower than PX_PER_MIN), and each frozen pane is padded by the
@@ -810,6 +842,9 @@ class EpgGuide(QWidget):
         self._relayout()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Wheel and obj is self._col_sa.viewport():
+            QApplication.sendEvent(self._grid_sa.viewport(), event)
+            return True
         if obj is self._grid_sa.viewport() and event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._relayout)
             if self.isVisible():  # a taller viewport reveals unrequested rows
@@ -999,6 +1034,7 @@ def _frozen_scroll(widget: QWidget) -> QScrollArea:
     sa.setObjectName("EpgScroll")
     sa.setWidgetResizable(False)
     sa.setFrameShape(QScrollArea.Shape.NoFrame)
+    sa.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     sa.setWidget(widget)

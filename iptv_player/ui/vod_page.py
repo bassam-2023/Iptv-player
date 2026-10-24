@@ -108,6 +108,9 @@ _MORE_W = 168
 _FINISHED = 0.95
 
 _LoaderT = Callable[[str, Callable], None]
+# Image-pool priority for a detail page's own art (backdrop, poster, episode
+# stills): it starts before every grid poster still queued (priority 0).
+_ART_PRIORITY = 1
 # fn(kind, item_id) -> watched fraction 0..1, or None when never played.
 # kind is "movie" / "series" (library posters) or "episode".
 ProgressLookup = Callable[[str, int], "float | None"]
@@ -327,16 +330,25 @@ class _ArtLoader:
         self.loader = loader
         self._waiting: dict[str, tuple[float, list[Callable]]] = {}
 
-    def __call__(self, url: str | None, callback: Callable) -> None:
+    def __call__(self, url: str | None, callback: Callable, priority: int = 0) -> None:
+        """``priority`` > 0 asks the host to fetch this before queued
+        lower-priority art; an identical request already queued (the grid
+        tile of the title whose detail page just opened) is moved up."""
         if not url:
             return
         now = time.monotonic()
         pending = self._waiting.get(url)
         if pending is not None and now - pending[0] < self._STALE_S:
             pending[1].append(callback)
+            if priority:  # the host dedups this onto its queued fetch and promotes it
+                self.loader(url, lambda pix, u=url: self._deliver(u, pix), priority)
             return
         self._waiting[url] = (now, [callback] + (pending[1] if pending else []))
-        self.loader(url, lambda pix, u=url: self._deliver(u, pix))
+        deliver = lambda pix, u=url: self._deliver(u, pix)  # noqa: E731
+        if priority:
+            self.loader(url, deliver, priority)
+        else:
+            self.loader(url, deliver)
 
     def _deliver(self, url: str, pixmap) -> None:
         entry = self._waiting.pop(url, None)
@@ -2149,7 +2161,7 @@ class _DetailBackdrop(_CachedArt, QFrame):
         self._pc_key = None
         self.update()
         if icon and self._loader:
-            self._loader(icon, lambda pix, u=icon: self._set_backdrop(pix, u))
+            self._loader(icon, lambda pix, u=icon: self._set_backdrop(pix, u), _ART_PRIORITY)
 
     def set_pixmap(self, pixmap: QPixmap | None, source: str | None) -> None:
         """Share art the page already has (the poster fetch) — no refetch."""
@@ -2489,7 +2501,7 @@ class MovieDetail(QWidget):
         if not same:
             self._poster.set_title(movie.name)
             if icon and self._loader:
-                self._loader(icon, lambda pix, m=movie: self._set_poster(pix, m))
+                self._loader(icon, lambda pix, m=movie: self._set_poster(pix, m), _ART_PRIORITY)
         # Backdrop shares the poster's URL — the _ArtLoader dedups the fetch.
         self._backdrop.set_source(icon)
         self._fill_cast(details.get("cast") or details.get("actors") or "")
@@ -2726,7 +2738,7 @@ class _Thumb(_CachedArt, QWidget):
         self._pc_key = None
         loader = _art_loader(logo_loader)
         if icon and loader:
-            loader(icon, self._set_cover)
+            loader(icon, self._set_cover, _ART_PRIORITY)
 
     def set_hot(self, hot: bool) -> None:
         if hot != self._hot:
@@ -3138,7 +3150,7 @@ class SeriesDetail(QWidget):
         if not same:
             self._poster.set_title(series.name)
             if icon and self._loader:
-                self._loader(icon, lambda pix, s=series: self._set_poster(pix, s))
+                self._loader(icon, lambda pix, s=series: self._set_poster(pix, s), _ART_PRIORITY)
         self._backdrop.set_source(icon)
 
         _clear_layout(self._tab_row)

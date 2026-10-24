@@ -100,7 +100,8 @@ from .download import DownloadDialog
 from .titlebar import TitleBar
 from .update_dialog import UpdateDialog
 from .video_container import VideoContainer
-from .workers import clear_image_queue, run_async
+from .widgets import EmptyState
+from .workers import clear_image_queue, promote, run_async
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +154,7 @@ _ICON_CACHE_MAX = 600  # downscaled row logos kept (LRU)
 _CARD_LOGO_EDGE = 1280  # longest edge kept for dashboard/poster/backdrop art
 _CARD_CACHE_BYTES = 96 * 1024 * 1024  # decoded-size budget for that art (LRU)
 _FETCH_STALE_S = 30.0  # an in-flight marker older than this is presumed lost
+_ART_PRIORITY = 1  # image-pool priority of the now-playing card's art (grid posters: 0)
 
 # Session cache for provider catalogues (A8): answers are reused for this
 # long, so hopping between chips / categories / pages doesn't refetch them.
@@ -815,37 +817,18 @@ class MainWindow(QMainWindow):
         # Playing-row marker + selection follow playback wherever it starts.
         self.controller.channel_changed.connect(self._on_playing_changed)
 
-        # Loading / empty / no-match state shown in place of the list.
+        # Loading / empty / no-match / error state shown in place of the list:
+        # the shared EmptyState, a little above the column's centre.
         self._chan_state = QWidget()
         self._chan_state.setObjectName("ChannelState")
         state_col = QVBoxLayout(self._chan_state)
-        state_col.setContentsMargins(28, 0, 28, 48)
+        state_col.setContentsMargins(12, 0, 12, 48)
         state_col.setSpacing(0)
-        self._chan_state_icon = QLabel()
-        self._chan_state_icon.setObjectName("ChannelStateIcon")
-        self._chan_state_icon.setFixedSize(48, 48)
-        self._chan_state_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._chan_state_title = QLabel()
-        self._chan_state_title.setObjectName("ChannelStateTitle")
-        self._chan_state_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._chan_state_title.setWordWrap(True)
-        self._chan_state_hint = QLabel()
-        self._chan_state_hint.setObjectName("ChannelStateHint")
-        self._chan_state_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._chan_state_hint.setWordWrap(True)
-        self._chan_state_btn = QPushButton()
-        self._chan_state_btn.setObjectName("ChannelStateBtn")
-        self._chan_state_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._chan_state_btn.clicked.connect(self._on_channel_state_action)
+        self._chan_empty = EmptyState(None, top_margin=0)
+        self._chan_empty.action_clicked.connect(self._on_channel_state_action)
         self._chan_state_action = None
         state_col.addStretch(2)
-        state_col.addWidget(self._chan_state_icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        state_col.addSpacing(14)
-        state_col.addWidget(self._chan_state_title)
-        state_col.addSpacing(6)
-        state_col.addWidget(self._chan_state_hint)
-        state_col.addSpacing(16)
-        state_col.addWidget(self._chan_state_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        state_col.addWidget(self._chan_empty)
         state_col.addStretch(3)
         self._chan_stack = QStackedWidget()
         self._chan_stack.addWidget(self.list_chan)
@@ -1540,11 +1523,14 @@ class MainWindow(QMainWindow):
             return f"{delta // 3600}h ago"
         return f"{delta // 86400}d ago"
 
-    def _load_card_logo(self, url: str, callback) -> None:
+    def _load_card_logo(self, url: str, callback, priority: int = 0) -> None:
         """Fetch (and cache) a logo / poster / backdrop for the dashboard,
         VOD pages and now-playing card; ``callback(pixmap)`` runs on success
         only. Decoded + downscaled off the GUI thread on the image pool;
-        concurrent requests for the same URL share one fetch."""
+        concurrent requests for the same URL share one fetch. ``priority``
+        > 0 (art the user is looking at right now: a detail page, the
+        now-playing card) jumps the queue of grid posters — a fetch of the
+        same URL that is already queued is moved up with it."""
         if not url:
             return
         cached = self._home_logo_cache.get(url)
@@ -1556,8 +1542,10 @@ class MainWindow(QMainWindow):
         pending = self._card_logo_waiters.get(url)
         if pending is not None and now - pending[0] < _FETCH_STALE_S:
             pending[1].append(callback)
+            if priority:
+                promote(pending[2], priority)
             return
-        mine = (now, [callback])
+        mine = [now, [callback], None]  # [started, callbacks, job]
         self._card_logo_waiters[url] = mine
         epoch = self._epg_epoch  # bumps on profile switch
 
@@ -1580,7 +1568,7 @@ class MainWindow(QMainWindow):
                 except RuntimeError:  # receiver widget already deleted
                     log.debug("Logo callback target gone for %s", url)
 
-        run_async(
+        mine[2] = run_async(
             _fetch_image,
             url,
             self._icon_session,
@@ -1588,6 +1576,7 @@ class MainWindow(QMainWindow):
             on_result=_done,
             on_error=lambda _e: _release(),
             pool="image",
+            priority=priority,
         )
 
     def _cache_card_logo(self, url: str, pix: QPixmap) -> None:
@@ -1863,7 +1852,9 @@ class MainWindow(QMainWindow):
         self._progress_timer.start()
         # Poster/still for the now-playing overlay (EPG doesn't apply to VOD).
         if getattr(item, "icon", None):
-            self._load_card_logo(item.icon, self._now_playing_logo_setter(shim.id, shim.kind))
+            self._load_card_logo(
+                item.icon, self._now_playing_logo_setter(shim.id, shim.kind), _ART_PRIORITY
+            )
         self._show_player()
         self._set_vod_presentation(True)
         # The player lives on the Live TV page, but a movie isn't live TV:
@@ -2004,7 +1995,9 @@ class MainWindow(QMainWindow):
         self._now_playing_target = sid
         if getattr(stream, "icon", None):
             self._load_card_logo(
-                stream.icon, self._now_playing_logo_setter(sid, getattr(stream, "kind", "live"))
+                stream.icon,
+                self._now_playing_logo_setter(sid, getattr(stream, "kind", "live")),
+                _ART_PRIORITY,
             )
         run_async(
             lambda: client.get_short_epg(sid, 4),
@@ -2854,12 +2847,7 @@ class MainWindow(QMainWindow):
                 "Clear filter",
             ),
         }[state]
-        self._chan_state_icon.setPixmap(nav_icon(icon, theme.TEXT_DIM, 22).pixmap(22, 22))
-        self._chan_state_title.setText(title)
-        self._chan_state_hint.setText(hint)
-        self._chan_state_hint.setVisible(bool(hint))
-        self._chan_state_btn.setText(label)
-        self._chan_state_btn.setVisible(action is not None)
+        self._chan_empty.set_content(icon, title, hint, label if action is not None else None)
         self._chan_state_action = action
         self._chan_stack.setCurrentWidget(self._chan_state)
 
@@ -3160,23 +3148,26 @@ class MainWindow(QMainWindow):
         """Show only rows whose cleaned name contains the typed text.
 
         Matches against the casefolded names precomputed in
-        _populate_channels and only touches items whose hidden state actually
-        changes, so re-filtering a 15k list is a cheap string scan. Then
-        swaps in the right column state and refreshes the on-screen rows."""
+        _populate_channels and only touches rows whose hidden state actually
+        changes (set differences, then QListView.setRowHidden — no Python
+        item wrapper per row), so re-filtering a 15k list is a cheap string
+        scan. Then swaps in the right column state and refreshes the
+        on-screen rows."""
         self._filter_timer.stop()
         text = self.ed_filter.text().strip().casefold()
         count = self.list_chan.count()
         shown = [r for r, key in enumerate(self._chan_keys) if text in key] if text else None
         prev = self._filter_rows
         if shown != prev:
-            now_vis = set(shown) if shown is not None else None
-            was_vis = set(prev) if prev is not None else None
+            every = set(range(count))
+            now_vis = set(shown) if shown is not None else every
+            was_vis = set(prev) if prev is not None else every
+            set_hidden = self.list_chan.setRowHidden
             self.list_chan.setUpdatesEnabled(False)
-            for row in range(count):
-                hide = now_vis is not None and row not in now_vis
-                hidden = was_vis is not None and row not in was_vis
-                if hide != hidden:
-                    self.list_chan.item(row).setHidden(hide)
+            for row in was_vis - now_vis:
+                set_hidden(row, True)
+            for row in now_vis - was_vis:
+                set_hidden(row, False)
             self.list_chan.setUpdatesEnabled(True)
         self._filter_rows = shown
         if count == 0:

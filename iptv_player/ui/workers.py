@@ -95,14 +95,17 @@ def run_async(
     on_error: Callable[[Exception], None] | None = None,
     on_finished: Callable[[], None] | None = None,
     pool: str = "default",
+    priority: int = 0,
     **kwargs,
-) -> None:
+) -> _Worker:
     """Run ``fn(*args, **kwargs)`` on a background thread pool.
 
     ``pool="image"`` routes logo/poster downloads to a dedicated, bounded pool
     so they can never delay API calls; everything else uses the global pool.
-    Callbacks run on the GUI thread (queued signal delivery). Keep ``fn`` free of
-    any Qt widget access; touch widgets only in the callbacks.
+    A higher ``priority`` starts before every queued job of a lower one (FIFO
+    among equals). Callbacks run on the GUI thread (queued signal delivery).
+    Keep ``fn`` free of any Qt widget access; touch widgets only in the
+    callbacks. Returns the job (for ``promote``).
     """
     worker = _Worker(fn, *args, **kwargs)
     worker.pool = pool
@@ -116,4 +119,15 @@ def run_async(
     _active_workers.add(worker)
     worker.signals.finished.connect(lambda w=worker: _active_workers.discard(w))
     target = _get_image_pool() if pool == "image" else QThreadPool.globalInstance()
-    target.start(worker)
+    target.start(worker, priority)
+    return worker
+
+
+def promote(worker: _Worker, priority: int) -> None:
+    """Move a still-queued image job up to ``priority`` — e.g. a detail page
+    asking for the poster its grid tile already queued behind a hundred
+    others. A job that already started (or finished) is left alone."""
+    if worker.pool != "image" or _image_pool is None or worker not in _active_workers:
+        return
+    if _image_pool.tryTake(worker):  # atomic: only succeeds while still queued
+        _image_pool.start(worker, priority)

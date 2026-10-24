@@ -26,8 +26,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 sys.path.insert(0, ROOT)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 _tmp = tempfile.mkdtemp(prefix="iptv_perf_")
-os.environ["APPDATA"] = _tmp
-os.environ["LOCALAPPDATA"] = _tmp
+# Windows keeps the profile in APPDATA/LOCALAPPDATA, Linux in the XDG dirs
+for _k in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"):
+    os.environ[_k] = _tmp
 
 T0 = time.perf_counter()
 sys.modules["mpv"] = MagicMock()

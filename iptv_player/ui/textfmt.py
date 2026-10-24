@@ -17,9 +17,9 @@ from functools import lru_cache
 _ZERO_WIDTH = "‍︎️"
 _SPLIT = re.compile(r"[\s\-_/|]+")
 _WS = re.compile(r"\s+")
-# The only ASCII code points _is_symbol() rejects (category Sk); everything
-# else it rejects is non-ASCII, so pure-ASCII names skip the per-char scan.
-_ASCII_SYMBOLS = str.maketrans("", "", "^`")
+# "^" and "`" are the only ASCII code points _is_symbol() rejects (category
+# Sk); everything else it rejects is non-ASCII, so pure-ASCII names skip the
+# per-char scan.
 
 
 def _is_symbol(ch: str) -> bool:
@@ -41,11 +41,15 @@ def clean_name(text: str) -> str:
     """Strip emoji / dingbats and tidy whitespace — for DISPLAY only."""
     if not text:
         return text
-    if text.isascii():  # most provider names: ~10x faster than the char loop
-        kept = text.translate(_ASCII_SYMBOLS)
+    if text.isascii():  # most provider names: C-speed scans, no regex
+        kept = text.replace("^", "").replace("`", "") if "^" in text or "`" in text else text
+        # ASCII whitespace other than " " is unprintable, so a printable name
+        # without a double space has nothing for _WS to collapse
+        if "  " in kept or not kept.isprintable():
+            kept = _WS.sub(" ", kept)
     else:
-        kept = "".join(ch for ch in text if ch not in _ZERO_WIDTH and not _is_symbol(ch))
-    cleaned = _WS.sub(" ", kept).strip(" \t-–—|:•·*.")
+        kept = _WS.sub(" ", "".join(ch for ch in text if ch not in _ZERO_WIDTH and not _is_symbol(ch)))
+    cleaned = kept.strip(" \t-–—|:•·*.")
     return cleaned or text.strip()
 
 

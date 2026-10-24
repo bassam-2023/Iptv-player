@@ -27,8 +27,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 MEDIA = os.environ.get("IPTV_TEST_MEDIA") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "media", "test4k_pq.ts")
 sys.path.insert(0, ROOT)
 _tmp = tempfile.mkdtemp(prefix="iptv_gpu_")
-os.environ["APPDATA"] = _tmp
-os.environ["LOCALAPPDATA"] = _tmp
+# Windows keeps the profile in APPDATA/LOCALAPPDATA, Linux in the XDG dirs
+for _k in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"):
+    os.environ[_k] = _tmp
 
 args = sys.argv[1:]
 OUT = args[0] if args and not args[0].startswith("--") else None

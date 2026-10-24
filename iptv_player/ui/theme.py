@@ -1471,24 +1471,9 @@ QListWidget#ChannelList::item:selected {{
 }}
 #BrowserCount {{ color: {TEXT_FAINT}; background: transparent; padding-top: 2px; }}
 
-/* Loading / empty / no-match / error state shown in place of the list */
+/* Loading / empty / no-match / error state shown in place of the list
+   (a widgets.EmptyState inside this transparent holder) */
 #ChannelState {{ background: transparent; }}
-#ChannelStateIcon {{
-    background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 14px;
-}}
-#ChannelStateTitle {{
-    color: {TEXT_HI}; font-size: 14px; font-weight: 700; background: transparent;
-}}
-#ChannelStateHint {{
-    color: {TEXT_DIM}; font-size: 12.5px; font-weight: 500; background: transparent;
-}}
-QPushButton#ChannelStateBtn {{
-    color: {TEXT_HI}; background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE};
-    border-radius: 9px; padding: 7px 18px; font-size: 13px; font-weight: 600;
-}}
-QPushButton#ChannelStateBtn:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT}; }}
-QPushButton#ChannelStateBtn:pressed {{ background: {ACCENT_PRESS}; }}
-QPushButton#ChannelStateBtn[focusVisible="true"] {{ border: 1px solid {ACCENT_HI}; }}
 
 /* Window-level notice ("Switched to Cabin", save failures) — the same
    raised glass chip as the video's #Toast, floated over any page. */

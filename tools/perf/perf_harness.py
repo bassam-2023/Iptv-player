@@ -5,7 +5,17 @@ Usage:  python perf_harness.py [out.json] [--shots DIR]
 Builds the real MainWindow with a stubbed mpv + a fake Xtream provider of
 realistic size (15k live channels, 6k movies, 2.5k series) whose icons are
 served by a local HTTP server, then times the hot user paths and paint cost.
-Never touches the network or the user's real profile (APPDATA -> temp dir).
+Never touches the network or the user's real profile (APPDATA, LOCALAPPDATA
+and the XDG config/state dirs -> a temp dir).
+
+Environment:
+  IPTV_PERF_DATA_DIR   reuse this dir instead of a fresh temp dir, so a second
+                       run starts with the first run's on-disk image cache. The
+                       image server then keeps its port across runs (cache keys
+                       include the URL).
+  IPTV_PERF_CORRUPT=N  before booting, overwrite the cached files of N row logos
+                       with garbage; the run reports whether they were detected,
+                       deleted and fetched again.
 """
 from __future__ import annotations
 
@@ -25,9 +35,47 @@ from unittest.mock import MagicMock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-_tmp = tempfile.mkdtemp(prefix="iptv_perf_")
-os.environ["APPDATA"] = _tmp
-os.environ["LOCALAPPDATA"] = _tmp
+_DATA_ENV = ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
+_REAL_ENV = {k: os.environ.get(k) for k in _DATA_ENV}
+
+
+def _real_data_dirs() -> list[str]:
+    """Where the app keeps the user's real profile, logs and image cache."""
+    home = os.path.expanduser("~")
+    bases = [_REAL_ENV["APPDATA"], _REAL_ENV["LOCALAPPDATA"],
+             _REAL_ENV["XDG_CONFIG_HOME"] or os.path.join(home, ".config"),
+             _REAL_ENV["XDG_STATE_HOME"] or os.path.join(home, ".local", "state"),
+             tempfile.gettempdir()]  # log + image-cache fallback without LOCALAPPDATA
+    return sorted({os.path.join(b, "IPTVPlayer") for b in bases if b})
+
+
+def _snapshot(dirs: list[str]) -> dict[str, tuple[float, int]]:
+    out = {}
+    for d in dirs:
+        for base, _sub, files in os.walk(d):
+            for f in files:
+                p = os.path.join(base, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                out[p] = (st.st_mtime, st.st_size)
+    return out
+
+
+_REAL_DIRS = _real_data_dirs()
+_REAL_BEFORE = _snapshot(_REAL_DIRS)
+_tmp = os.environ.get("IPTV_PERF_DATA_DIR")
+if _tmp:
+    _tmp = os.path.abspath(_tmp)
+    if any(os.path.abspath(v) == _tmp for v in _REAL_ENV.values() if v) or \
+            os.path.join(_tmp, "IPTVPlayer") in _REAL_DIRS:
+        sys.exit("IPTV_PERF_DATA_DIR must not be a real profile location")
+    os.makedirs(_tmp, exist_ok=True)
+else:
+    _tmp = tempfile.mkdtemp(prefix="iptv_perf_")
+for _k in _DATA_ENV:
+    os.environ[_k] = _tmp
 
 T0 = time.perf_counter()
 sys.modules["mpv"] = MagicMock()
@@ -112,8 +160,14 @@ _LOGO = [_png(512, 512, h * 37) for h in range(8)]
 _POSTER = [_png(400, 600, h * 53) for h in range(8)]
 
 
+SERVED = [0]  # image requests answered (a warm disk cache should cut these)
+_SERVED_LOCK = threading.Lock()
+
+
 class _H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
+        with _SERVED_LOCK:
+            SERVED[0] += 1
         n = int("".join(c for c in self.path if c.isdigit()) or 0)
         body = (_POSTER if "poster" in self.path else _LOGO)[n % 8]
         time.sleep(0.01)
@@ -131,7 +185,23 @@ class _TS(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-srv = _TS(("127.0.0.1", 0), _H)
+def _serve() -> _TS:
+    """The image server. With IPTV_PERF_DATA_DIR it reuses the previous run's
+    port, so the image URLs (and their disk-cache keys) stay the same."""
+    port_file = os.path.join(_tmp, "perf_port.txt")
+    if os.environ.get("IPTV_PERF_DATA_DIR"):
+        try:
+            with open(port_file) as fh:
+                return _TS(("127.0.0.1", int(fh.read().strip())), _H)
+        except (OSError, ValueError):
+            pass  # first run, or the port is taken: the cache will miss
+    s = _TS(("127.0.0.1", 0), _H)
+    with open(port_file, "w") as fh:
+        fh.write(str(s.server_address[1]))
+    return s
+
+
+srv = _serve()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 IMG = f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -149,6 +219,84 @@ from iptv_player.xtream.models import Category, Episode, Movie, Programme, Serie
 
 RESULTS["import_main_window_ms"] = round((time.perf_counter() - t) * 1000, 1)
 RESULTS["qt_boot_ms"] = round(T_QT * 1000, 1)
+
+# --------------------------------------------------------------------------- #
+# image pipeline instrumentation (passive: changes no timing or ordering)
+# --------------------------------------------------------------------------- #
+from iptv_player.ui import image_cache  # noqa: E402
+
+_MAIN = threading.main_thread()
+IMG_IO = {"gui_thread_io": 0, "trim_calls": 0, "trim_gui_thread": 0}
+_hit = threading.local()
+_orig_load, _orig_store, _orig_trim = image_cache.load, image_cache.store, image_cache.trim
+
+
+def _load(url, max_edge):
+    if threading.current_thread() is _MAIN:
+        IMG_IO["gui_thread_io"] += 1
+    img = _orig_load(url, max_edge)
+    _hit.disk = img is not None
+    return img
+
+
+def _store(*a, **k):
+    if threading.current_thread() is _MAIN:
+        IMG_IO["gui_thread_io"] += 1
+    return _orig_store(*a, **k)
+
+
+def _trim(*a, **k):
+    IMG_IO["trim_calls"] += 1
+    if threading.current_thread() is _MAIN:
+        IMG_IO["trim_gui_thread"] += 1
+    return _orig_trim(*a, **k)
+
+
+image_cache.load, image_cache.store, image_cache.trim = _load, _store, _trim
+_orig_schedule_trim = image_cache.schedule_trim
+# the app trims 45 s after the window shows; the scenario runs ~10 s
+image_cache.schedule_trim = lambda delay_ms=0: _orig_schedule_trim(1500)
+
+PHASE = ["boot", time.perf_counter()]
+POOL_THREADS: set[int] = set()  # native ids of image-pool threads (thread churn)
+ART: list[tuple[str, float, float, float, bool]] = []  # phase, t_phase, t_queued, t_done, from_disk
+_orig_run_async = mw.run_async
+
+
+def _run_async(fn, *args, pool="default", **kw):
+    if pool != "image":
+        return _orig_run_async(fn, *args, pool=pool, **kw)
+    phase, t_phase, t_q = PHASE[0], PHASE[1], time.perf_counter()
+
+    def _timed(*a, **k):
+        POOL_THREADS.add(threading.get_native_id())
+        _hit.disk = False
+        try:
+            return fn(*a, **k)
+        finally:
+            ART.append((phase, t_phase, t_q, time.perf_counter(), _hit.disk))
+
+    return _orig_run_async(_timed, *args, pool=pool, **kw)
+
+
+mw.run_async = _run_async
+
+
+def phase(name: str) -> None:
+    PHASE[:] = [name, time.perf_counter()]
+
+
+CORRUPT: list[str] = []
+_n_corrupt = int(os.environ.get("IPTV_PERF_CORRUPT", "0") or 0)
+if _n_corrupt:
+    for _i in range(200):  # the first rows of "All channels"
+        _p = image_cache._path(f"{IMG}/logo{_i}.png", mw._ROW_LOGO * 2)
+        if os.path.exists(_p):
+            with open(_p, "wb") as _fh:
+                _fh.write(b"not an image")
+            CORRUPT.append(_p)
+            if len(CORRUPT) >= _n_corrupt:
+                break
 
 
 class FakeMpvWidget(QWidget):
@@ -180,6 +328,7 @@ WORDS = ["Sport", "News", "Cinema", "Kids", "Music", "Doc", "Max", "HD", "4K", "
          "One", "Two", "Arena", "World", "Prime", "Gold", "Action", "Drama", "beIN", "Sky"]
 N_CATS, N_LIVE, N_MOV, N_SER = 250, 15000, 6000, 2500
 CATS = [Category(str(i), f"{random.choice(WORDS)} {random.choice(WORDS)} {i}") for i in range(N_CATS)]
+LONG_CAT = CATS[3] = Category("3", "UK | SPORTS ★ PREMIUM ★ beIN / Sky / TNT Sports Ultra HD 4K Backup Feeds (Events Only)")
 LIVE = [Stream(id=i + 1, name=f"{random.choice(WORDS)} {random.choice(WORDS)} {i}",
                category=CATS[i % N_CATS].name, icon=f"{IMG}/logo{i}.png", epg_id=f"e{i}",
                num=i + 1, category_id=CATS[i % N_CATS].id) for i in range(N_LIVE)]
@@ -307,6 +456,7 @@ save_profiles([prof])
 cfg.state.active_profile = "Perf"
 
 client = FakeClient()
+phase("home_first")
 with timed("mainwindow_construct_ms"):
     w = mw.MainWindow(cfg, client, user_info=client.authenticate())
 with timed("mainwindow_show_ms"):
@@ -320,6 +470,7 @@ pump(50)
 grab_cost(w, "home_dashboard")
 
 # Live TV: All channels (15k)
+phase("live")
 w._home._go_live()
 pump(30)
 all_row = next((i for i in range(w.list_cat.count())
@@ -380,6 +531,7 @@ RESULTS["zap_median_ms"] = round(statistics.median(times), 2)
 RESULTS["zap_max_ms"] = round(max(times), 2)
 
 # Home again (recent row now populated)
+phase("home_after_play")
 with timed("show_home_ms"):
     w._show_home()
     settle()
@@ -387,6 +539,7 @@ pump(30)
 grab_cost(w, "home_after_play")
 
 # Movies library (6k across 60 genres; All first)
+phase("movies")
 with timed("movies_open_ms"):
     w._home._open_movies()
     wait_until(lambda: getattr(w._home.movies_page.library, "_items", None) or False, 15000)
@@ -417,18 +570,21 @@ if VCATS:
         times.append((time.perf_counter() - t) * 1000)
     RESULTS["movies_genre_switch_median_ms"] = round(statistics.median(times), 1)
 
+phase("movie_detail")
 with timed("movie_detail_open_ms"):
     w._open_movie_detail(MOVIES[3])
     settle()
 pump(100)
 grab_cost(w, "movie_detail")
 
+phase("series")
 with timed("series_open_ms"):
     w._home._open_series()
     wait_until(lambda: getattr(w._home.series_page.library, "_items", None) or False, 15000)
     settle()
 pump(50)
 grab_cost(w, "series_library")
+phase("series_detail")
 with timed("series_detail_open_ms"):
     w._open_series_detail(SERIES[2])
     settle()
@@ -436,6 +592,7 @@ pump(150)
 grab_cost(w, "series_detail")
 
 # Search: type a query
+phase("search")
 with timed("search_open_ms"):
     w._home._open_search()
     settle()
@@ -468,9 +625,56 @@ pump(50)
 grab_cost(w, "settings")
 
 # image pipeline: how long until all on-screen home logos arrive
+phase("home_end")
 w._show_home()
 pump(1500)
 grab_cost(w, "home_with_logos")
+
+# screenshots of states the timed scenario doesn't show (after all timings)
+if SHOTS:
+    w._home._go_live()
+    pump(30)
+    long_row = next(i for i in range(w.list_cat.count())
+                    if w.list_cat.item(i).data(Qt.ItemDataRole.UserRole) == LONG_CAT.id)
+    w.list_cat.setCurrentRow(long_row)
+    wait_until(lambda: len(w._channels) == N_LIVE // N_CATS)
+    pump(300)
+    grab_cost(w, "live_long_category", n=1)
+    w.ed_filter.setText("zzz no such channel")
+    w._apply_channel_filter()
+    pump(50)
+    grab_cost(w, "live_nomatch", n=1)
+    w.ed_filter.clear()
+    w._apply_channel_filter()
+
+# let every queued fetch finish (and the shortened trim run) before reading the stats
+wait_until(lambda: not w._card_logo_waiters and not w._icon_fetching
+           and IMG_IO["trim_calls"] >= 1, 10000)
+pump(100)
+image_cache.schedule_trim()  # once per session: a second call must not trim again
+pump(1700)
+RESULTS["img_server_requests"] = SERVED[0]
+RESULTS["img_pool_threads_created"] = len(POOL_THREADS)
+for k, v in image_cache.stats.items():
+    RESULTS[f"img_cache_{k}"] = v
+for k, v in IMG_IO.items():
+    RESULTS[f"img_{k}"] = v
+RESULTS["img_cache_files"] = sum(1 for e in os.scandir(image_cache.cache_dir())
+                                 if e.name.endswith(".img")) if os.path.isdir(image_cache.cache_dir()) else 0
+RESULTS["img_cache_dir_is_temp"] = int(image_cache.cache_dir().startswith(_tmp))
+by_phase: dict[str, list] = {}
+for ph, t_ph, t_q, t_done, disk in ART:
+    by_phase.setdefault(ph, []).append((t_q, t_done, disk, t_ph))
+for ph, rows in by_phase.items():
+    RESULTS[f"art_{ph}_fetches"] = len(rows)
+    RESULTS[f"art_{ph}_from_disk"] = sum(1 for r in rows if r[2])
+    RESULTS[f"art_{ph}_latency_median_ms"] = round(statistics.median((d - q) * 1000 for q, d, _x, _p in rows), 1)
+    RESULTS[f"art_{ph}_all_done_ms"] = round(max((d - p) * 1000 for _q, d, _x, p in rows), 1)
+if CORRUPT:
+    RESULTS["img_corrupt_planted"] = len(CORRUPT)
+    RESULTS["img_corrupt_refetched_ok"] = sum(1 for p in CORRUPT if not QImage(p).isNull())
+_after = _snapshot(_REAL_DIRS)
+RESULTS["real_profile_files_written"] = sum(1 for p, v in _after.items() if _REAL_BEFORE.get(p) != v)
 
 RESULTS["total_wall_s"] = round(time.perf_counter() - T0, 2)
 RESULTS["home_logo_cache_entries"] = len(w._home_logo_cache)
