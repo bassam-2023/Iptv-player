@@ -37,7 +37,9 @@ class _WinButton(QPushButton):
     def set_kind_icon(self, icon_off, icon_on=None) -> None:
         self._icon_off = icon_off
         self._icon_on = icon_on or icon_off
-        self.setIcon(self._icon_off)
+        # Keep the hover glyph if the swap happens under the pointer (the
+        # maximize button is still hovered right after it is clicked).
+        self.setIcon(self._icon_on if self.underMouse() else self._icon_off)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.setIcon(self._icon_on)
@@ -86,8 +88,9 @@ class TitleBar(QWidget):
         row.addWidget(self._profile)
         row.addStretch(1)
 
-        self._btn_min = _WinButton("min", "WinMin")
-        self._btn_max = _WinButton("max", "WinMax")
+        # Every glyph brightens under the pointer (close turns white on red).
+        self._btn_min = _WinButton("min", "WinMin", hover_color=theme.TEXT_HI)
+        self._btn_max = _WinButton("max", "WinMax", hover_color=theme.TEXT_HI)
         self._btn_close = _WinButton("close", "WinClose", hover_color=theme.WHITE)
         self._btn_min.setToolTip("Minimize")
         self._btn_max.setToolTip("Maximize")
@@ -110,7 +113,7 @@ class TitleBar(QWidget):
 
     def set_maximized(self, maximized: bool) -> None:
         kind = "restore" if maximized else "max"
-        self._btn_max.set_kind_icon(win_icon(kind, theme.WIN_BTN, 12))
+        self._btn_max.set_kind_icon(win_icon(kind, theme.WIN_BTN, 12), win_icon(kind, theme.TEXT_HI, 12))
         self._btn_max.setToolTip("Restore" if maximized else "Maximize")
 
     def refresh_theme(self) -> None:

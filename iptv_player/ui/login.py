@@ -39,7 +39,7 @@ from ..config import Profile
 from ..xtream import AccountInactiveError, AuthError, XtreamClient, XtreamError
 from ..xtream.client import ProviderServerError, ProviderUnreachableError
 from . import theme
-from .icons import nav_icon, osd_icon, placeholder_pixmap, win_icon
+from .icons import app_mark, nav_icon, osd_icon, win_icon
 from .workers import run_async
 
 log = logging.getLogger(__name__)
@@ -182,9 +182,7 @@ class ProfileDialog(QDialog):
 
         mark = QLabel()
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pix = QApplication.windowIcon().pixmap(52, 52)
-        if pix.isNull():
-            pix = placeholder_pixmap("IPTV", QSize(52, 52), 14, 16)
+        pix = app_mark(52)
         mark.setPixmap(pix)
         cl.addWidget(mark)
         cl.addSpacing(15)
@@ -606,9 +604,7 @@ class ConnectingSplash(QWidget):
 
         mark = QLabel()
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pix = QApplication.windowIcon().pixmap(44, 44)
-        if pix.isNull():
-            pix = placeholder_pixmap("IPTV", QSize(44, 44), 12, 14)
+        pix = app_mark(44)
         mark.setPixmap(pix)
         cl.addWidget(mark)
         cl.addSpacing(14)

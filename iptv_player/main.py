@@ -582,15 +582,14 @@ def _ensure_active_profile(app: QApplication, cfg):
         # The login is right; the subscription isn't active. A password form
         # would only make the user retype correct details — explain instead,
         # and still start (they may want another playlist, or to renew).
-        box = QMessageBox(QMessageBox.Icon.Warning, "Subscription problem", "")
-        box.setObjectName("StartupNotice")  # QSS: readable text width
-        box.setText(f"“{active.name}” can't play right now")
-        box.setInformativeText(str(value))
-        cont = box.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Edit login…", QMessageBox.ButtonRole.ActionRole)
-        box.setDefaultButton(cont)
-        box.exec()
-        if box.clickedButton() is cont:
+        from .ui import dialogs
+
+        choice = dialogs.choose(
+            None, "Subscription problem", f"“{active.name}” can't play right now",
+            [("Edit login…", "edit", "secondary"), ("Continue", "continue", "primary")],
+            kind="warning", detail=str(value), default="continue",
+        )
+        if choice != "edit":
             splash.show_centered()
             return client, None, splash
         cancel_quits = False
@@ -664,13 +663,16 @@ def main(argv: list[str] | None = None) -> int:
     single = QSharedMemory("IPTVPlayer-single-instance-v1")
     if not single.create(1):
         if single.error() == QSharedMemory.SharedMemoryError.AlreadyExists:
-            QMessageBox.warning(
+            from .ui import dialogs
+
+            dialogs.message(
                 None,
-                "IPTV Player already running",
+                "IPTV Player is already running",
                 "IPTV Player is already open.\n\n"
                 "Your account allows only one stream at a time, so a second "
                 "window would fight for the connection and break playback. "
                 "Use the window that's already open.",
+                "warning",
             )
             return 0
         log.warning("Single-instance check inconclusive: %s", single.errorString())

@@ -77,6 +77,19 @@ def _tint(token: str, alpha: int) -> QColor:
     return c
 
 
+def _over(base: QColor | str, top: QColor | str, alpha: int) -> QColor:
+    """``top`` at ``alpha`` (0-255) composited onto the opaque ``base`` —
+    the same colour a translucent fill shows over that background, but
+    OPAQUE: the now-line painted under the programme cards stays hidden
+    behind them instead of striking through their titles."""
+    b, t, a = QColor(base), QColor(top), alpha / 255.0
+    return QColor(
+        round(b.red() + (t.red() - b.red()) * a),
+        round(b.green() + (t.green() - b.green()) * a),
+        round(b.blue() + (t.blue() - b.blue()) * a),
+    )
+
+
 def _ui_font(px: int, weight: QFont.Weight) -> QFont:
     """Body-family font sized in PIXELS (the design's unit) — point sizes
     rendered the guide's names/titles ~30% too large."""

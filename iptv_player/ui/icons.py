@@ -4,20 +4,30 @@ Drawn with QPainter so they're crisp, theme-tinted, and dependency-free.
 Every pixmap is rendered at the screen's devicePixelRatio (see ``_hidpi``), so
 glyphs and placeholder art stay sharp at 125/150/200% Windows scaling instead
 of being upscaled from a 1x bitmap.
+
+Every QIcon built here also carries an explicit Disabled pixmap (the glyph in
+``theme.TEXT_DISABLED``), so a disabled button's icon dims like its label
+instead of Qt's default grey wash, which BRIGHTENS glyphs on a dark palette.
+
+Logo helpers: ``image_tone(pixmap)`` (dominant colour + luma of a logo, for
+tinting the tile/hero it sits on) and ``logo_plate_needed(luma)``.
 """
 
 from __future__ import annotations
 
 import math
+import threading
+from collections import OrderedDict
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
     QGuiApplication,
     QIcon,
+    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -26,7 +36,7 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 
-from . import theme
+from . import svg_icons, theme
 from .textfmt import hue_for, initials
 
 _DEFAULT = theme.TEXT_DIM
@@ -62,6 +72,56 @@ def _canvas(size: int) -> tuple[QPixmap, QPainter]:
     return pm, p
 
 
+def _disabled_variant(pm: QPixmap) -> QPixmap:
+    """``pm``'s alpha shape filled with ``theme.TEXT_DISABLED`` (same size +
+    DPR) — the Disabled-mode pixmap for single-colour glyphs."""
+    out = QPixmap(pm.size())
+    out.setDevicePixelRatio(pm.devicePixelRatio())
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.drawPixmap(0, 0, pm)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    p.fillRect(out.rect(), QColor(theme.TEXT_DISABLED))
+    p.end()
+    return out
+
+
+def _icon(pm: QPixmap) -> QIcon:
+    """QIcon of ``pm`` plus its explicit Disabled pixmap (see module doc).
+    Callers cache the result, so the variant is rendered once per glyph."""
+    icon = QIcon(pm)
+    icon.addPixmap(_disabled_variant(pm), QIcon.Mode.Disabled, QIcon.State.Off)
+    return icon
+
+
+# Keyword -> glyph for a provider category name (first match wins). Names are
+# free text from the panel ("UK | SPORTS HD", "Arabic News", "KIDS 4K"...).
+_CATEGORY_KINDS = (
+    (("4k", "uhd", "2160"), "cat_uhd"),
+    (("sport", "football", "soccer", "nba", "nfl", "ufc", "f1", "bein", "dazn", "golf", "tennis", "cricket"), "cat_sports"),
+    (("news", "info"), "cat_news"),
+    (("kid", "child", "cartoon", "junior", "family", "anime"), "cat_kids"),
+    (("music", "radio", "mtv", "hits"), "cat_music"),
+    (("movie", "cinema", "film", "vod", "box office"), "movie"),
+    (("series", "show", "drama", "tv serie"), "series"),
+    (("docu", "nature", "science", "history", "discovery", "geo"), "globe"),
+    (("entertain", "general", "variety", "comedy", "reality", "life"), "cat_entertainment"),
+    (("quran", "islam", "relig", "church", "christian"), "cat_religion"),
+    (("adult", "xxx", "18+"), "cat_adult"),
+    (("arab", "international", "world", "english", "french", "german", "turk", "india",
+      "latino", "spanish", "africa", "asia", "euro", "uk", "usa", "|"), "cat_international"),
+)
+
+
+def category_kind(name: str) -> str:
+    """The icon kind for a category ``name`` (``live`` when nothing matches)."""
+    low = (name or "").casefold()
+    for keys, kind in _CATEGORY_KINDS:
+        if any(k in low for k in keys):
+            return kind
+    return "live"
+
+
 def category_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     """A stacked-layers glyph for categories."""
     pm, p = _canvas(size)
@@ -74,7 +134,7 @@ def category_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     p.drawLine(int(s * 0.30), int(s * 0.62), int(s * 0.70), int(s * 0.62))
     p.drawLine(int(s * 0.35), int(s * 0.74), int(s * 0.65), int(s * 0.74))
     p.end()
-    return QIcon(pm)
+    return _icon(pm)
 
 
 def channel_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
@@ -100,7 +160,7 @@ def channel_icon(color: str = _DEFAULT, size: int = 32) -> QIcon:
     p.setPen(pen)
     p.drawLine(int(s * 0.40), int(s * 0.74), int(s * 0.60), int(s * 0.74))
     p.end()
-    return QIcon(pm)
+    return _icon(pm)
 
 
 def favorite_icon(color: str | None = None, size: int = 32) -> QIcon:
@@ -120,7 +180,7 @@ def favorite_icon(color: str | None = None, size: int = 32) -> QIcon:
     p.setPen(Qt.PenStyle.NoPen)
     p.drawPolygon(QPolygonF(pts))
     p.end()
-    return QIcon(pm)
+    return _icon(pm)
 
 
 # --------------------------------------------------------------------------- #
@@ -136,12 +196,16 @@ def _stroke(p: QPainter, color: str, width: float = 2.0) -> None:
 
 
 def nav_icon(kind: str, color: str = _NAV, size: int = 22) -> QIcon:
-    """Return a small outline glyph for a sidebar item by ``kind``."""
+    """Return a small outline glyph for a sidebar item by ``kind`` (with a
+    TEXT_DISABLED Disabled variant)."""
     return QIcon(_nav_icon(kind, color, size, device_pixel_ratio()))
 
 
 @lru_cache(maxsize=512)
 def _nav_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
+    svg = svg_icons.render(kind, color, size, _dpr)
+    if svg is not None:
+        return _icon(svg)
     pm, p = _canvas(size)
     _stroke(p, color)
     s = size
@@ -457,7 +521,7 @@ def _nav_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
             ])
         )
     p.end()
-    return QIcon(pm)
+    return _icon(pm)
 
 
 # --------------------------------------------------------------------------- #
@@ -465,12 +529,15 @@ def _nav_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
 # --------------------------------------------------------------------------- #
 def osd_icon(kind: str, color: str | None = None, size: int = 18) -> QIcon:
     """Filled/stroked control glyphs for the video OSD bar (default tint
-    ``theme.OSD_TEXT``)."""
+    ``theme.OSD_TEXT``; with a TEXT_DISABLED Disabled variant)."""
     return QIcon(_osd_icon(kind, color or theme.OSD_TEXT, size, device_pixel_ratio()))
 
 
 @lru_cache(maxsize=256)
 def _osd_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
+    svg = svg_icons.render(kind, color, size, _dpr)
+    if svg is not None:
+        return _icon(svg)
     pm, p = _canvas(size)
     s = size
     c = QColor(color)
@@ -585,37 +652,153 @@ def _osd_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
             p.drawArc(rect, -55 * 16, 110 * 16)
             p.drawArc(rect, 125 * 16, 110 * 16)
     p.end()
-    return QIcon(pm)
+    return _icon(pm)
 
 
 # --------------------------------------------------------------------------- #
 # Custom title-bar window-control glyphs (minimize / maximize / restore / close)
 # --------------------------------------------------------------------------- #
 def win_icon(kind: str, color: str, size: int = 12) -> QIcon:
-    """Small glyphs for the frameless window's min/max/close buttons."""
+    """Small glyphs for the frameless window's min/max/restore/close buttons
+    (and dialog close buttons)."""
     return QIcon(_win_icon(kind, color, size, device_pixel_ratio()))
 
 
 @lru_cache(maxsize=64)
 def _win_icon(kind: str, color: str, size: int, _dpr: float) -> QIcon:
-    pm, p = _canvas(size)
-    _stroke(p, color, 1.3)
-    s = size
+    # Drawn in DEVICE pixels (the DPR is attached afterwards). The
+    # axis-aligned min/max/restore glyphs are filled pixel rects with no
+    # antialiasing — crisp, fully opaque 1px lines at 100/125% (2px from
+    # 150%) instead of grey 2px smears at fractional coordinates. Only the
+    # diagonal close X keeps antialiasing.
+    n = max(1, round(size * _dpr))
+    pm = QPixmap(n, n)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    c = QColor(color)
+    lw = max(1, round(_dpr))
+
+    def frame(x: int, y: int, side: int) -> None:
+        p.fillRect(QRect(x, y, side, lw), c)
+        p.fillRect(QRect(x, y + side - lw, side, lw), c)
+        p.fillRect(QRect(x, y, lw, side), c)
+        p.fillRect(QRect(x + side - lw, y, lw, side), c)
+
     if kind == "min":
-        p.drawLine(QPointF(s * 0.2, s * 0.5), QPointF(s * 0.8, s * 0.5))
+        w = round(0.6 * n)
+        p.fillRect(QRect((n - w) // 2, (n - lw) // 2, w, lw), c)
     elif kind == "max":
-        p.drawRect(QRectF(s * 0.24, s * 0.24, s * 0.52, s * 0.52))
+        side = round(0.56 * n)
+        frame((n - side) // 2, (n - side) // 2, side)
     elif kind == "restore":
-        p.drawRect(QRectF(s * 0.2, s * 0.32, s * 0.48, s * 0.48))
-        p.drawLine(QPointF(s * 0.32, s * 0.32), QPointF(s * 0.32, s * 0.2))
-        p.drawLine(QPointF(s * 0.32, s * 0.2), QPointF(s * 0.8, s * 0.2))
-        p.drawLine(QPointF(s * 0.8, s * 0.2), QPointF(s * 0.8, s * 0.68))
-        p.drawLine(QPointF(s * 0.8, s * 0.68), QPointF(s * 0.68, s * 0.68))
+        side = round(0.48 * n)
+        off = max(2, round(0.16 * n))
+        x0 = (n - side - off) // 2
+        frame(x0 + off, x0, side)  # back window (top-right)...
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(QRect(x0, x0 + off, side, side), Qt.GlobalColor.transparent)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        frame(x0, x0 + off, side)  # ...occluded by the front one
     elif kind == "close":
-        p.drawLine(QPointF(s * 0.24, s * 0.24), QPointF(s * 0.76, s * 0.76))
-        p.drawLine(QPointF(s * 0.76, s * 0.24), QPointF(s * 0.24, s * 0.76))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(c)
+        pen.setWidthF(1.3 * _dpr)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        a, b = 0.24 * n, 0.76 * n
+        p.drawLine(QPointF(a, a), QPointF(b, b))
+        p.drawLine(QPointF(b, a), QPointF(a, b))
     p.end()
-    return QIcon(pm)
+    pm.setDevicePixelRatio(_dpr)
+    return _icon(pm)
+
+
+# --------------------------------------------------------------------------- #
+# Logo tone: tint tiles / the hero from the logo itself (V4/V5/V12)
+# --------------------------------------------------------------------------- #
+_TONE_CACHE: OrderedDict = OrderedDict()
+_TONE_CACHE_MAX = 1024
+_TONE_LOCK = threading.Lock()
+_TONE_SIDE = 16
+_TONE_MIN_ALPHA = 77  # 0.3 * 255: ignore soft edges / transparent padding
+
+
+def image_tone(image: QPixmap | QImage) -> tuple[QColor, float]:
+    """``(dominant colour, luma 0..1)`` of a logo / poster.
+
+    Sampled on a 16x16 smooth downscale, ignoring pixels under 30% alpha.
+    The colour is the saturation-weighted mean (a white wordmark on a red
+    badge reads red), falling back to the plain mean for greyscale art; luma
+    is the mean Rec.709 luma of the same pixels (0 black .. 1 white). Fully
+    transparent art gives ``(QColor(theme.RAISED), 0.5)``.
+
+    Memoised by ``cacheKey()`` (bounded LRU, thread-safe), so calling it from
+    every paintEvent is fine. A QImage may be passed from a worker thread
+    (e.g. right after decoding, next to the pixmap's url); a QPixmap only on
+    the GUI thread. Typical use: wash a logo tile with
+    ``QColor.fromHslF(c.hslHueF(), min(c.hslSaturationF(), .62), .30)`` and
+    put a light plate behind the logo when ``logo_plate_needed(luma)``."""
+    key = image.cacheKey()
+    with _TONE_LOCK:
+        hit = _TONE_CACHE.get(key)
+        if hit is not None:
+            _TONE_CACHE.move_to_end(key)
+            return QColor(hit[0]), hit[1]
+    tone = _measure_tone(image.toImage() if isinstance(image, QPixmap) else image)
+    with _TONE_LOCK:
+        _TONE_CACHE[key] = tone
+        while len(_TONE_CACHE) > _TONE_CACHE_MAX:
+            _TONE_CACHE.popitem(last=False)
+    return QColor(tone[0]), tone[1]
+
+
+def _measure_tone(img: QImage) -> tuple[QColor, float]:
+    if img.isNull():
+        return QColor(theme.RAISED), 0.5
+    small = (
+        img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        .scaled(_TONE_SIDE, _TONE_SIDE, Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+        .convertToFormat(QImage.Format.Format_ARGB32)
+    )
+    raw = bytes(small.constBits())
+    bpl = small.bytesPerLine()
+    sw = sr = sg = sb = 0.0  # saturation-weighted sums
+    aw = ar = ag = ab = 0.0  # alpha-weighted sums
+    luma = 0.0
+    for y in range(small.height()):
+        row = y * bpl
+        for x in range(small.width()):
+            i = row + x * 4
+            b, g, r, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]  # little-endian ARGB32
+            if a < _TONE_MIN_ALPHA:
+                continue
+            wa = a / 255.0
+            hi, lo = max(r, g, b), min(r, g, b)
+            ws = wa * (hi - lo) / 255.0
+            sw += ws
+            sr += r * ws
+            sg += g * ws
+            sb += b * ws
+            aw += wa
+            ar += r * wa
+            ag += g * wa
+            ab += b * wa
+            luma += wa * (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    if aw <= 0.0:
+        return QColor(theme.RAISED), 0.5
+    if sw >= 0.05 * aw:  # enough colour to call it a hue
+        color = QColor(round(sr / sw), round(sg / sw), round(sb / sw))
+    else:
+        color = QColor(round(ar / aw), round(ag / aw), round(ab / aw))
+    return color, max(0.0, min(1.0, luma / aw))
+
+
+def logo_plate_needed(luma: float) -> bool:
+    """True when a logo is too dark to read on the app's dark tiles (mean
+    luma < 0.25, e.g. a black news wordmark): paint it on a light plate
+    (TEXT_HI at ~92%, radius ~9) instead of straight onto RAISED/CARD."""
+    return luma < 0.25
 
 
 # --------------------------------------------------------------------------- #
@@ -669,5 +852,35 @@ def _render_placeholder(name: str, w: int, h: int, radius: int, font_px: int) ->
     path.addRoundedRect(rect, radius, radius)
     p.setClipPath(path)
     paint_hue_block(p, rect, rect, hue_for(name), initials(name), font_px)
+    p.end()
+    return pm
+
+
+def app_mark(size: int) -> QPixmap:
+    """The app's logo mark (violet rounded square + play + live dot) at
+    ``size`` logical px — the bundled ``resources/app.png``, or a drawn
+    stand-in if it's missing."""
+    import os
+
+    dpr = device_pixel_ratio()
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources", "app.png")
+    src = QPixmap(path)
+    if not src.isNull():
+        pm = src.scaled(round(size * dpr), round(size * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        return pm
+    pm = _hidpi(size, size)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    grad = QLinearGradient(0, 0, size, size)
+    grad.setColorAt(0.0, QColor(theme.ACCENT_HI))
+    grad.setColorAt(1.0, QColor(theme.ACCENT_DEEP))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.24, size * 0.24)
+    p.setBrush(QColor(theme.WHITE))
+    s = size
+    p.drawPolygon(QPolygonF([QPointF(s * 0.40, s * 0.28), QPointF(s * 0.40, s * 0.72), QPointF(s * 0.74, s * 0.50)]))
     p.end()
     return pm

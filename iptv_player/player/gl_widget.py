@@ -105,8 +105,16 @@ class MpvGlWidget(QOpenGLWidget):
         ratio = self.devicePixelRatioF()
         width = max(1, int(round(self.width() * ratio)))
         height = max(1, int(round(self.height() * ratio)))
+        # block_for_target_time=False: by default render() sleeps until the
+        # frame's display time, and paintGL runs on the GUI thread — at 50 fps
+        # that parked the event loop inside render() ~17 ms of every 20 ms, so
+        # the whole UI ran at video rate while playing. mpv's VO thread
+        # already hands frames over on schedule (update callback), and Qt's
+        # vsync'd swap does the rest: measured on 4K HEVC, frame pacing is
+        # unchanged (0 dropped / delayed / mistimed) and paintGL drops to <1 ms.
         ctx.render(
             flip_y=True,
+            block_for_target_time=False,
             opengl_fbo={
                 "w": width,
                 "h": height,

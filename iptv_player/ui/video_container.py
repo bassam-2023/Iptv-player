@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -311,7 +312,7 @@ class OsdBar(QWidget):
 
         self.btn_pause = QPushButton(self)
         self.btn_pause.setObjectName("OsdPrimary")
-        self.btn_pause.setIcon(osd_icon("pause"))
+        self.btn_pause.setIcon(osd_icon("pause", theme.APP_BG))
         self.btn_pause.setIconSize(self._osd_icon_size)
         self.btn_pause.setFixedSize(44, 44)
         self.btn_pause.setToolTip("Play/Pause (Space)")
@@ -725,7 +726,7 @@ class OsdBar(QWidget):
         self.btn_pip.setVisible(shown["pip"])
 
     def _refresh_pause(self, paused: bool) -> None:
-        self.btn_pause.setIcon(osd_icon("play" if paused else "pause"))
+        self.btn_pause.setIcon(osd_icon("play" if paused else "pause", theme.APP_BG))
         # Visual primary: violet gradient while playing, soft tint when paused.
         self.btn_pause.setProperty("playing", not paused)
         self.btn_pause.style().unpolish(self.btn_pause)
@@ -1173,6 +1174,105 @@ class _ResizeHandle(QWidget):
         return QRect(x, y, w, h)
 
 
+def _number_tile(text: str, size: int) -> QPixmap:
+    """A glass tile with the channel number in bold mono (logical ``size``)."""
+    dpr = device_pixel_ratio()
+    pm = QPixmap(round(size * dpr), round(size * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    rect = QRectF(0.5, 0.5, size - 1, size - 1)
+    p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+    p.setBrush(QColor(theme.RAISED))
+    p.drawRoundedRect(rect, 10, 10)
+    px = 16 if len(text) <= 3 else (13 if len(text) == 4 else 11)
+    p.setFont(theme.mono(px, QFont.Weight.Bold))
+    p.setPen(QColor(theme.WHITE))
+    p.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text[:5])
+    p.end()
+    return pm
+
+
+class VideoBadges(QWidget):
+    """Top-right video overlay (left of the gear): resolution tier badge
+    (4K gold / FHD·HD green — the design's signal colours), HDR and frame-rate
+    badges, and a wall clock. Mouse-transparent; follows the gear button's
+    visibility (see ``VideoContainer._sync_badges``)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("VideoBadges")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self._res = self._badge()
+        self._hdr = self._badge("HDR")
+        self._fps = self._badge()
+        for b in (self._res, self._hdr, self._fps):
+            row.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._clock = QLabel(self)
+        self._clock.setObjectName("VideoClock")
+        self._clock.setFont(theme.mono(14, QFont.Weight.Medium))
+        self._clock.setContentsMargins(6, 0, 0, 0)
+        row.addWidget(self._clock, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._key = None
+        self._tick = QTimer(self)
+        self._tick.setInterval(10_000)
+        self._tick.timeout.connect(self._update_clock)
+        self._update_clock()
+        self.set_video(None, None, False)
+
+    def _badge(self, text: str = "") -> QLabel:
+        b = QLabel(text, self)
+        b.setObjectName("VideoBadge")
+        b.setFont(theme.track(theme.mono(11, QFont.Weight.Bold), 1))
+        b.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return b
+
+    def _update_clock(self) -> None:
+        self._clock.setText(time.strftime("%H:%M"))
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._update_clock()
+        self._tick.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._tick.stop()
+        super().hideEvent(event)
+
+    def set_video(self, size: tuple[int, int] | None, fps: float | None, hdr: bool) -> None:
+        tier = None
+        if size:
+            w, h = size
+            if h >= 2000 or w >= 3500:
+                tier = ("4K", "uhd")
+            elif h >= 1000 or w >= 1900:
+                tier = ("FHD", "hd")
+            elif h >= 700 or w >= 1200:
+                tier = ("HD", "hd")
+            else:
+                tier = ("SD", "")
+        fps_text = f"{round(fps)} FPS" if fps else ""
+        key = (tier, fps_text, bool(hdr and size))
+        if key == self._key:
+            return
+        self._key = key
+        self._res.setVisible(tier is not None)
+        if tier:
+            self._res.setText(tier[0])
+            self._res.setProperty("tone", tier[1])
+            self._res.style().unpolish(self._res)
+            self._res.style().polish(self._res)
+        self._hdr.setVisible(key[2])
+        self._fps.setText(fps_text)
+        self._fps.setVisible(bool(fps_text))
+        self.layout().invalidate()
+        self.adjustSize()
+
+
 class NowPlayingCard(QWidget):
     """Top-left video overlay: channel logo/initials + name + LIVE pill, the
     current programme, and a start—progress—end time row. Shows/hides with the
@@ -1274,13 +1374,17 @@ class NowPlayingCard(QWidget):
         self._fit_content()
 
     def set_channel(
-        self, name: str, logo: QPixmap | None = None, live: bool = True
+        self, name: str, logo: QPixmap | None = None, live: bool = True,
+        number: int | None = None,
     ) -> None:
         self._has_channel = bool(name)
         self._name.setText(clean_name(name))
         self._live.setVisible(live)  # a movie/episode isn't "LIVE"
         if logo is not None and not logo.isNull():
             self.set_logo(logo)
+        elif live and number:
+            # The design's mono channel-number tile until a real logo lands.
+            self._logo.setPixmap(_number_tile(str(number), 44))
         else:
             self._logo.setPixmap(placeholder_pixmap(name, QSize(44, 44), 10, 15))
         self.clear_program()
@@ -1384,6 +1488,11 @@ class VideoContainer(QWidget):
         self.gear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.gear_btn.setToolTip("Channel options")
+        # Quality badges + clock ride along left of the gear (same show/hide
+        # lifecycle — mirrored from the gear's own events, see eventFilter).
+        self.badges = VideoBadges(self)
+        self.badges.hide()
+        self.gear_btn.installEventFilter(self)
         # Eight border resize grips (shown only in PiP).
         self._resize_handles = [_ResizeHandle(self, d) for d in _RESIZE_DIRECTIONS]
 
@@ -1506,6 +1615,7 @@ class VideoContainer(QWidget):
         self.osd.raise_()
         self.now_playing.raise_()
         self.gear_btn.raise_()
+        self.badges.raise_()
         self.channel_label.raise_()
         self.status_panel.raise_()
         self.reconnect.raise_()
@@ -1555,7 +1665,29 @@ class VideoContainer(QWidget):
             self._stats_timer.stop()
 
     # -- overlay activity ---------------------------------------------- #
+    def _sync_badges(self) -> None:
+        """Place the quality badges left of the gear and show them exactly
+        when the gear shows — unless they'd collide with the now-playing card
+        or there's nothing to say yet."""
+        b, g = self.badges, self.gear_btn
+        b.adjustSize()
+        x = g.x() - b.width() - 10
+        b.move(x, g.y() + (g.height() - b.height()) // 2)
+        card = self.now_playing
+        clear = card.isHidden() or x > card.geometry().right() + 16
+        want = g.isVisible() and clear and b._key is not None and any(
+            w.isVisibleTo(b) for w in (b._res, b._fps)
+        )
+        if want != b.isVisible():
+            b.setVisible(want)
+        if want:
+            b.raise_()
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self.gear_btn:
+            if event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Move):
+                self._sync_badges()
+            return False
         if obj is self.video:
             et = event.type()
             if (
@@ -1786,7 +1918,7 @@ class VideoContainer(QWidget):
         self._sync_stats_timer()
         if name:
             # logo + program fed by main window; no LIVE chip on VOD
-            self.now_playing.set_channel(name, live=live)
+            self.now_playing.set_channel(name, live=live, number=getattr(stream, "num", None))
             if not self._card_fits():
                 # The card names the channel; only flash the banner where the
                 # card can't show (PiP / a very narrow video column).
@@ -1844,6 +1976,10 @@ class VideoContainer(QWidget):
         if c.current_stream is None:
             self._sync_stats_timer()
             return
+        fmt = getattr(c, "video_format", None)
+        fps, hdr = fmt() if fmt else (None, False)
+        self.badges.set_video(c.video_size(), fps, hdr)
+        self._sync_badges()
         if not c.is_live:
             # VOD: drive the seek timeline instead of the live readouts.
             self.osd.update_vod_stats(c.video_size(), c.position(), c.duration())

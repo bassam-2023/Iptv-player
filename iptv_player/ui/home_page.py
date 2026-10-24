@@ -12,9 +12,10 @@ stream-loading or playback logic lives here.
 from __future__ import annotations
 
 import datetime
+import re
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QPixmapCache,
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
@@ -47,22 +49,31 @@ from PySide6.QtWidgets import (
 )
 import shiboken6
 
-from . import theme
+from . import motion, theme
 from .epg_guide import EpgGuide
 from .icons import (
     category_icon,
     channel_icon,
+    image_tone,
+    logo_plate_needed,
     nav_icon,
     osd_icon,
     paint_hue_block,
     placeholder_pixmap,
 )
+from .menus import add_header
+from .poster_art import paint_poster_art
 from .textfmt import clean_name, hue_for, initials, quality_of
 from .vod_page import MoviesPage, SeriesPage
+from .widgets import EmptyState, attach_row_paddles
 
 SIDEBAR_W = 232
 SIDEBAR_W_COLLAPSED = 62
 _CARD_W, _CARD_H = 232, 128  # landscape carousel tile
+_TILE_RADIUS = 14
+_TILE_CHIP_BAND = 30         # tile top reserved for the LIVE / 4K chip row
+_TILE_NAME_BAND = 36         # tile bottom reserved for the one-line name
+_TILE_META_BAND = 50         # ... the name + its #TileMeta line
 _SPOT_H = 360                # cinematic hero height
 _HERO_LOGO = QSize(150, 86)
 _HERO_ART = QSize(336, 189)  # 16:9 key-art card on the hero's right half
@@ -77,6 +88,7 @@ _SEARCH_FILTERS = [
     ("Playlists", "playlist"), ("Movies", "movie"), ("Series", "series"),
 ]
 _FAV_GAP = 16                # Favorites grid gutter
+_MEASURE = 960               # max width of single-column pages (Settings, Search)
 
 # content-stack page indices
 (PAGE_DASH, PAGE_LIVE, PAGE_FAV, PAGE_SEARCH, PAGE_SETTINGS, PAGE_GUIDE,
@@ -196,7 +208,9 @@ def _ensure_visible(widget: QWidget) -> None:
     parent = widget.parentWidget()
     while parent is not None:
         if isinstance(parent, QScrollArea):
-            parent.ensureWidgetVisible(widget, 16, 16)
+            # a shelf keeps the card clear of its 40px right-edge fade
+            xm = 48 if parent.objectName() == "RowScroll" else 16
+            parent.ensureWidgetVisible(widget, xm, 16)
         parent = parent.parentWidget()
 
 
@@ -224,72 +238,215 @@ def _avatar_pixmap(name: str, px: int, radius: int) -> QPixmap:
     return pm
 
 
+def _clamp01(value) -> float | None:
+    return max(0.0, min(1.0, float(value))) if value is not None else None
+
+
+_PIXMAP_CACHE_MIN_KB = 32 * 1024  # same floor poster_art sets (DESIGN.md)
+
+
+def _ensure_pixmap_cache() -> None:
+    """Composed tile / hero art lives in QPixmapCache: make sure its limit is
+    at least the app-wide floor (a 232x128 tile at 1.5x is ~270 KB)."""
+    if QPixmapCache.cacheLimit() < _PIXMAP_CACHE_MIN_KB:
+        QPixmapCache.setCacheLimit(_PIXMAP_CACHE_MIN_KB)
+
+
+def _logo_tone(logo: QPixmap, name: str) -> tuple[QColor, QColor, bool]:
+    """``(wash top, wash bottom, plate)`` for art that carries a real logo:
+    the wash takes the logo's OWN colour (icons.image_tone, memoised), so a
+    gold logo sits on gold and a purple wordmark on purple instead of every
+    card sharing one navy base; an achromatic logo gets a neutral wash.
+    ``plate`` = the logo is too dark to read on a dark wash."""
+    color, luma = image_tone(logo)
+    hue, sat = color.hslHueF(), color.hslSaturationF()
+    if hue < 0:  # grey / black / white mark: neutral wash
+        hue, sat = hue_for(name) / 360.0, 0.0
+    top = QColor.fromHslF(hue, min(sat, 0.62), 0.30)
+    bottom = QColor.fromHslF(hue, min(sat, 0.55), 0.12)
+    return top, bottom, logo_plate_needed(luma)
+
+
+def _paint_logo_art(
+    p: QPainter, rect: QRectF, logo: QPixmap, name: str, band: QRectF, radius: float
+) -> None:
+    """Logo art (V4/V5) into ``rect`` — a static composition; callers cache
+    the result: the logo-tone wash, an ambient bloom of the logo itself (a
+    10px down-sample stretched back up = soft colour field), a faint centre
+    glow, then the logo contained in ``band`` with rounded corners (on a
+    light plate when it is too dark to read)."""
+    top, bottom, plate = _logo_tone(logo, name)
+    w, h = rect.width(), rect.height()
+    wash = QLinearGradient(rect.topLeft(), QPointF(rect.left() + w * 0.6, rect.bottom()))
+    wash.setColorAt(0.0, top)
+    wash.setColorAt(1.0, bottom)
+    p.fillRect(rect, QBrush(wash))
+    small = logo.scaled(
+        10, 10, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    p.save()
+    p.setOpacity(0.35)
+    p.drawPixmap(
+        QRectF(rect.left() - w * 0.1, rect.top() - h * 0.4, w * 1.2, h * 1.6),
+        small, QRectF(small.rect()),
+    )
+    p.restore()
+    glow = QRadialGradient(band.center(), w * 0.45)
+    glow.setColorAt(0.0, _tinted(theme.WHITE, 26))
+    glow.setColorAt(1.0, _tinted(theme.WHITE, 0))
+    p.fillRect(rect, QBrush(glow))
+    # contained (never stretched); a plate keeps a 10x6 inset inside the band
+    fit = band.adjusted(10, 6, -10, -6) if plate else band
+    size = logo.size().scaled(fit.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+    if size.isEmpty():
+        return
+    target = QRectF(
+        fit.center().x() - size.width() / 2, fit.center().y() - size.height() / 2,
+        size.width(), size.height(),
+    )
+    if plate:
+        pp = QPainterPath()
+        pp.addRoundedRect(target.adjusted(-10, -6, 10, 6), 9, 9)
+        p.fillPath(pp, _tinted(theme.TEXT_HI, 235))
+    r = min(radius, size.width() / 2, size.height() / 2)
+    clip = QPainterPath()
+    clip.addRoundedRect(target, r, r)
+    dpr = p.device().devicePixelRatioF() or 1.0
+    scaled = logo.scaled(
+        round(size.width() * dpr), round(size.height() * dpr),
+        Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation,
+    )
+    p.save()
+    p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+    p.drawPixmap(target, scaled, QRectF(scaled.rect()))
+    p.restore()
+
+
+def _hero_tone(logo: QPixmap | None, name: str) -> tuple[int, float]:
+    """``(hue 0-359, saturation scale 0..1)`` for the hero's full-bleed wash
+    (V5): the logo's own colour when it has one, so a gold logo sits on a
+    gold hero instead of fighting a name-hash teal; an achromatic logo or no
+    logo falls back to ``hue_for(name)`` (muted for a grey/black mark)."""
+    if logo is None or logo.isNull():
+        return hue_for(name), 1.0
+    color, _luma = image_tone(logo)
+    hue, sat = color.hslHue(), color.hslSaturationF()
+    if hue < 0 or sat < 0.12:
+        return hue_for(name), 0.45
+    return hue, max(0.5, min(1.0, sat / 0.55))
+
+
+def _rounded_logo(logo: QPixmap, edge: int, radius: float, dpr: float) -> QPixmap:
+    """``logo`` contained in an ``edge`` px square with rounded corners (on
+    a light plate when it is too dark to read on the hero) — the 52px
+    #SpotLogo, rendered once per logo instead of a raw square stamp."""
+    pm = QPixmap(round(edge * dpr), round(edge * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    box = QRectF(0, 0, edge, edge)
+    _color, luma = image_tone(logo)
+    if logo_plate_needed(luma):
+        plate = QPainterPath()
+        plate.addRoundedRect(box, radius, radius)
+        p.fillPath(plate, _tinted(theme.TEXT_HI, 235))
+        box = box.adjusted(6, 6, -6, -6)
+    size = logo.size().scaled(box.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+    if not size.isEmpty():
+        target = QRectF(
+            box.center().x() - size.width() / 2, box.center().y() - size.height() / 2,
+            size.width(), size.height(),
+        )
+        r = min(radius, size.width() / 2, size.height() / 2)
+        clip = QPainterPath()
+        clip.addRoundedRect(target, r, r)
+        p.setClipPath(clip)
+        scaled = logo.scaled(
+            round(size.width() * dpr), round(size.height() * dpr),
+            Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation,
+        )
+        p.drawPixmap(target, scaled, QRectF(scaled.rect()))
+    p.end()
+    return pm
+
+
 class _HeroArt(QWidget):
-    """The hero's floating 16:9 key-art card: a real logo contained on a
-    hue-tinted base, or the vivid gradient + call-sign placeholder."""
+    """The hero's floating 16:9 key-art card: a real logo (rounded, with an
+    ambient bloom) on its own logo-tone wash, or the generative scene.
+
+    The card is static between set_item / set_logo calls, so the whole
+    composition (art, sheen, vignette, hairline) is rendered once per
+    (size, dpr, item, logo) and every repaint is a single blit."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(_HERO_ART)
         self._name: str | None = None
-        self._hue = 0
-        self._initials = ""
         self._logo: QPixmap | None = None
-        theme.add_shadow(self, blur=46, y=18, alpha=150)
+        self._art_pm: QPixmap | None = None
+        self._art_key: tuple | None = None
+        theme.add_shadow(self, blur=46, y=18, alpha=150, radius=18)
 
     def set_item(self, name: str | None) -> None:
+        if name == self._name and self._logo is None:
+            return
         self._name = name
         self._logo = None
-        if name:
-            self._hue = hue_for(name)
-            self._initials = initials(name)
         self.update()
 
     def set_logo(self, pixmap: QPixmap) -> None:
+        if self._logo is not None and pixmap.cacheKey() == self._logo.cacheKey():
+            return
         self._logo = pixmap
         self.update()
+
+    def _art(self) -> QPixmap:
+        dpr = self.devicePixelRatioF() or 1.0
+        w, h = self.width(), self.height()
+        logo = self._logo if self._logo is not None and not self._logo.isNull() else None
+        key = (w, h, dpr, self._name, logo.cacheKey() if logo is not None else None)
+        if key == self._art_key and self._art_pm is not None:
+            return self._art_pm
+        pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        rect = QRectF(0, 0, w, h)
+        path = QPainterPath()
+        path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 18, 18)
+        p.setClipPath(path)
+        if logo is not None:
+            # one confident logo: a 70% x 62% box (was 62 x 56) + its bloom
+            band = QRectF(w * 0.15, h * 0.19, w * 0.70, h * 0.62)
+            _paint_logo_art(p, rect, logo, self._name or "", band, 14)
+        else:
+            paint_poster_art(p, rect, self._name or "", show_title=False)
+        # glassy top-left sheen + bottom vignette for depth
+        sheen = QLinearGradient(0, 0, w * 0.7, h)
+        sheen.setColorAt(0.0, _tinted(theme.WHITE, 34))
+        sheen.setColorAt(0.45, _tinted(theme.WHITE, 0))
+        p.fillRect(rect, QBrush(sheen))
+        vig = QLinearGradient(0, h * 0.55, 0, h)
+        vig.setColorAt(0.0, _tinted(theme.APP_BG, 0))
+        vig.setColorAt(1.0, _tinted(theme.APP_BG, 120))
+        p.fillRect(rect, QBrush(vig))
+        p.setClipping(False)
+        p.setPen(QPen(_tinted(theme.WHITE, 46), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        p.end()
+        self._art_pm, self._art_key = pm, key
+        return pm
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if not self._name:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = QPainterPath()
-        path.addRoundedRect(r, 18, 18)
-        p.setClipPath(path)
-        if self._logo is not None and not self._logo.isNull():
-            base = QLinearGradient(0, 0, self.width(), self.height())
-            base.setColorAt(0.0, QColor.fromHsl(self._hue, 90, 58))
-            base.setColorAt(1.0, QColor(theme.CARD))
-            p.fillRect(self.rect(), QBrush(base))
-            box = QSize(int(self.width() * 0.62), int(self.height() * 0.56))
-            sp = self._logo.scaled(
-                box,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            p.drawPixmap(
-                (self.width() - sp.width()) // 2, (self.height() - sp.height()) // 2, sp
-            )
-        else:
-            paint_hue_block(
-                p, QRectF(self.rect()), QRectF(self.rect()), self._hue, self._initials, 52
-            )
-        # glassy top-left sheen + bottom vignette for depth
-        sheen = QLinearGradient(0, 0, self.width() * 0.7, self.height())
-        sheen.setColorAt(0.0, _tinted(theme.WHITE, 34))
-        sheen.setColorAt(0.45, _tinted(theme.WHITE, 0))
-        p.fillRect(self.rect(), QBrush(sheen))
-        vig = QLinearGradient(0, self.height() * 0.55, 0, self.height())
-        vig.setColorAt(0.0, _tinted(theme.APP_BG, 0))
-        vig.setColorAt(1.0, _tinted(theme.APP_BG, 120))
-        p.fillRect(self.rect(), QBrush(vig))
-        p.setClipping(False)
-        p.setPen(QPen(_tinted(theme.WHITE, 46), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
+        p.drawPixmap(0, 0, self._art())
         p.end()
 
 
@@ -356,11 +513,22 @@ class _SpotlightHero(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setMinimumHeight(_SPOT_H)
         self._backdrop: QPixmap | None = None
+        self._name = ""
+        # wash tone: hue + saturation scale, from the logo when there is one
+        # (_hero_tone), else hue_for(name)
         self._hue = hue_for("IPTV Player")
+        self._sat_k = 1.0
+        self._logo_pix: QPixmap | None = None
         self._has_content = False
+        # the painted backdrop (wash, stripes, glow, scrims) is static per
+        # (size, dpr, tone, backdrop): cached, so a repaint is one blit
+        self._bg_pm: QPixmap | None = None
+        self._bg_key: tuple | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(40, 18, 40, 34)
+        # left/right inset = the page keyline (theme.PAGE_GUTTER), so the
+        # hero's content lines up with every shelf and sidebar page below
+        root.setContentsMargins(theme.PAGE_GUTTER, 18, theme.PAGE_GUTTER, 34)
         root.setSpacing(0)
 
         # --- floating utility bar (top-right) -------------------------- #
@@ -469,7 +637,15 @@ class _SpotlightHero(QFrame):
         self._sub.setObjectName("SpotSub")
         self._sub.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self._sub.setAlignment(_left)
+        # programme times "15:00 – 15:30 · 18 min left": numbers in mono
+        # (same #SpotSub colour), ahead of the "Up next" line
+        self._times = QLabel("")
+        self._times.setObjectName("SpotSub")
+        self._times.setFont(theme.mono(12, QFont.Weight.Medium))
+        self._times.hide()
         sub_row = QHBoxLayout()
+        sub_row.setSpacing(18)
+        sub_row.addWidget(self._times, 0, Qt.AlignmentFlag.AlignVCenter)
         sub_row.addWidget(self._sub, 1, Qt.AlignmentFlag.AlignVCenter)
         self._progress = QProgressBar()
         self._progress.setObjectName("HeroProgress")
@@ -481,7 +657,7 @@ class _SpotlightHero(QFrame):
 
         self._watch = QPushButton("  Watch live")
         self._watch.setObjectName("SpotWatch")
-        self._watch.setIcon(osd_icon("play", theme.APP_BG, 15))
+        self._watch.setIcon(osd_icon("play", theme.WHITE, 15))
         self._watch.setCursor(Qt.CursorShape.PointingHandCursor)
         self._watch.clicked.connect(self.watch_clicked)
         self._fav = QPushButton("  Favorite")
@@ -502,6 +678,9 @@ class _SpotlightHero(QFrame):
         btns.addStretch(1)
 
         block = QVBoxLayout()
+        # explicit 0: a layout set on a bare QWidget otherwise gets the
+        # style's default margins and the whole block sits 9px off the keyline
+        block.setContentsMargins(0, 0, 0, 0)
         block.setSpacing(10)
         block.addLayout(eyebrow_row)
         block.addLayout(title_row)
@@ -524,6 +703,7 @@ class _SpotlightHero(QFrame):
         wrap.addStretch(1)
         wrap.addWidget(self._art, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(wrap)
+        self._sync_art()
 
     # -- data ---------------------------------------------------------- #
     def set_profile(self, name: str) -> None:
@@ -535,7 +715,9 @@ class _SpotlightHero(QFrame):
         self, name: str | None, logo: QPixmap | None, live: bool = True
     ) -> None:
         self._has_content = bool(name)
-        self._hue = hue_for(name or "IPTV Player")
+        self._name = name or ""
+        self._logo_pix = None
+        self._hue, self._sat_k = _hero_tone(None, name or "IPTV Player")
         self._title.setText(clean_name(name) if name else "Nothing playing yet")
         # live channel -> pulsing LIVE pill + "Watch live"; VOD resume ->
         # "Continue watching" + "Resume"; empty -> a welcome with a CTA
@@ -551,15 +733,22 @@ class _SpotlightHero(QFrame):
             self._eyebrow.setText("CONTINUE WATCHING")
             self._watch.setText("  Resume")
         self._fav.setVisible(self._has_content and live)
-        self._logo.setVisible(self._has_content)
         self._art.set_item(name if self._has_content else None)
-        self._art.setVisible(self._has_content and self.width() >= _HERO_ART_MIN_W)
+        self._sync_art()
         if logo is not None and not logo.isNull():
             self.set_logo(logo)
         elif name:
             self._logo.setPixmap(placeholder_pixmap(name, QSize(52, 52), 14, 18))
         self.set_quality(quality_of(name) if name else None)
         self.update()
+
+    def _sync_art(self) -> None:
+        """ONE confident logo (V5): the right-hand art card carries the
+        brand when the hero is wide enough for it; only below that does the
+        52px #SpotLogo appear beside the title."""
+        show_art = self._has_content and self.width() >= _HERO_ART_MIN_W
+        self._art.setVisible(show_art)
+        self._logo.setVisible(self._has_content and not show_art)
 
     def set_quality(self, quality: str | None) -> None:
         if quality in ("4k", "hd"):
@@ -573,21 +762,27 @@ class _SpotlightHero(QFrame):
             self._quality.hide()
 
     def set_logo(self, logo: QPixmap) -> None:
-        if logo is not None and not logo.isNull():
-            self._logo.setPixmap(
-                logo.scaled(
-                    QSize(52, 52),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-            self._art.set_logo(logo)
+        if logo is None or logo.isNull():
+            return
+        if self._logo_pix is not None and logo.cacheKey() == self._logo_pix.cacheKey():
+            return  # a Home revisit re-sends the same (cached) logo
+        self._logo_pix = logo
+        # the wash follows the logo's own colour (V5) — same tone the art
+        # card's _paint_logo_art uses, so the two colour fields agree
+        self._hue, self._sat_k = _hero_tone(logo, self._name or "IPTV Player")
+        self._logo.setPixmap(_rounded_logo(logo, 52, 12, self.devicePixelRatioF() or 1.0))
+        self._art.set_logo(logo)
+        self.update()
 
-    def set_program(self, program: str, sub: str, fraction, live: bool) -> None:
+    def set_program(
+        self, program: str, sub: str, fraction, live: bool, times: str = ""
+    ) -> None:
         self._program.setText(program or "")
         self._program.setVisible(bool(program))
         self._sub.setText(sub or "")
         self._sub.setVisible(bool(sub))
+        self._times.setText(times or "")
+        self._times.setVisible(bool(times))
         if fraction is not None and fraction > 0:
             self._progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
             self._progress.show()
@@ -596,42 +791,58 @@ class _SpotlightHero(QFrame):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._art.setVisible(self._has_content and self.width() >= _HERO_ART_MIN_W)
+        self._sync_art()
 
     def set_backdrop(self, pixmap: QPixmap | None) -> None:
+        if pixmap is self._backdrop:
+            return
         self._backdrop = pixmap
         self.update()
 
     # -- paint --------------------------------------------------------- #
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    def _backdrop_art(self) -> QPixmap:
+        """The static backdrop (wash or cover image, ~110 stripe lines, the
+        glow and both scrims) for the current size / dpr / tone, rendered
+        once — the hero sits under hover-animated buttons and a pulsing LIVE
+        dot, and used to redo all of it on every one of their repaints."""
+        dpr = self.devicePixelRatioF() or 1.0
         w, h = self.width(), self.height()
-        rect = self.rect()
-        has_bg = self._backdrop is not None and not self._backdrop.isNull()
-        if has_bg:
-            sp = self._backdrop.scaled(
-                self.size(),
+        bg = self._backdrop if self._backdrop is not None and not self._backdrop.isNull() else None
+        key = (w, h, dpr, self._hue, self._sat_k, bg.cacheKey() if bg is not None else None)
+        if key == self._bg_key and self._bg_pm is not None:
+            return self._bg_pm
+        pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(0, 0, w, h)
+        k = self._sat_k
+        if bg is not None:
+            sp = bg.scaled(
+                round(w * dpr), round(h * dpr),
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            p.drawPixmap((w - sp.width()) // 2, (h - sp.height()) // 2, sp)
+            sp.setDevicePixelRatio(dpr)
+            p.drawPixmap(
+                QPointF((w - sp.width() / dpr) / 2, (h - sp.height() / dpr) / 2), sp
+            )
             p.fillRect(rect, _tinted(theme.APP_BG, 140))  # ~55% wash
         else:
             base = QLinearGradient(0, 0, w, h)
-            base.setColorAt(0.0, QColor.fromHsl(self._hue, 110, 56))
-            base.setColorAt(1.0, QColor.fromHsl(self._hue, 120, 24))
+            base.setColorAt(0.0, QColor.fromHsl(self._hue, int(110 * k), 56))
+            base.setColorAt(1.0, QColor.fromHsl(self._hue, int(120 * k), 24))
             p.fillRect(rect, QBrush(base))
         # diagonal stripe texture
-        p.setPen(QPen(QColor(255, 255, 255, 10), 1))
+        p.setPen(QPen(_tinted(theme.WHITE, 10), 1))
         x = -h
         while x < w:
             p.drawLine(x, h, x + h, 0)
             x += 15
         # radial glow top-right
         glow = QRadialGradient(w * 0.9, -70, 400)
-        glow.setColorAt(0.0, QColor.fromHsl(self._hue, 150, 46, 102))
-        glow.setColorAt(1.0, QColor.fromHsl(self._hue, 150, 46, 0))
+        glow.setColorAt(0.0, QColor.fromHsl(self._hue, int(150 * k), 46, 102))
+        glow.setColorAt(1.0, QColor.fromHsl(self._hue, int(150 * k), 46, 0))
         p.fillRect(rect, QBrush(glow))
         # left -> right scrim (keeps the bottom-left content readable)
         left = QLinearGradient(0, 0, w, 0)
@@ -645,11 +856,25 @@ class _SpotlightHero(QFrame):
         bottom.setColorAt(1.0, _tinted(theme.APP_BG, 235))
         p.fillRect(QRectF(0, h - 130, w, 130), QBrush(bottom))
         p.end()
+        self._bg_pm, self._bg_key = pm, key
+        return pm
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._backdrop_art())
+        p.end()
 
 
 class _BackdropTile(QFrame):
-    """Landscape carousel card art: gradient/logo backdrop + scrim + name + chips
-    (visual only — the clickable wrapper is built in ``_make_tile``)."""
+    """Landscape carousel card art: logo-tinted (or generative) backdrop +
+    scrim + chips + one-line name (+ an optional ``#TileMeta`` line under
+    it: "5m ago", resume time…) — visual only; the clickable wrapper is
+    built in ``_make_tile``.
+
+    The art (wash, bloom, logo / generative scene) is composed ONCE per
+    (size, dpr, logo or name, meta band) into a pixmap shared through
+    QPixmapCache, so hover / focus / press repaints are a blit plus a few
+    path fills — never a logo rescale."""
 
     def __init__(
         self,
@@ -659,22 +884,24 @@ class _BackdropTile(QFrame):
         parent: QWidget | None = None,
         badge: str | None = None,
         progress: float | None = None,
+        meta: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("BackdropTile")
         self.setFixedSize(_CARD_W, _CARD_H)
         self._pix: QPixmap | None = None
-        self._hue = hue_for(name)
-        self._initials = initials(name)
+        self._name = name
+        self._art_pm: QPixmap | None = None
+        self._art_key: tuple | None = None
+        self._shape = QPainterPath()
+        self._shape.addRoundedRect(QRectF(0, 0, _CARD_W, _CARD_H), _TILE_RADIUS, _TILE_RADIUS)
         # interaction state, driven by the wrapping _TileCard
         self._hover = self._down = self._focus = False
-        self._progress = (
-            max(0.0, min(1.0, float(progress))) if progress is not None else None
-        )
+        self._progress = _clamp01(progress)
 
-        lay = QVBoxLayout(self)
+        self._lay = lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 12 if self._progress is not None else 10)
-        lay.setSpacing(0)
+        lay.setSpacing(1)
         top = QHBoxLayout()
         top.setSpacing(6)
         if live:
@@ -696,15 +923,58 @@ class _BackdropTile(QFrame):
             top.addWidget(q)
         lay.addLayout(top)
         lay.addStretch(1)
-        nm = QLabel(_elide(clean_name(name), 30))
+        # ONE line, elided to the tile's inner width: the logo band above is
+        # sized for a single name line (+ the meta line), so a long name can
+        # never run into the logo. The tooltip carries the full name.
+        nm = QLabel()
         nm.setObjectName("TileNameLand")
-        nm.setWordWrap(True)
         nm.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         nm.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+        nm.ensurePolished()  # elide with the QSS font (13px/700), not the default
+        nm.setText(nm.fontMetrics().elidedText(
+            clean_name(name), Qt.TextElideMode.ElideRight, _CARD_W - 20
+        ))
         lay.addWidget(nm)
+        self._meta: QLabel | None = None
+        if meta:
+            self.set_meta(meta)
 
+    # -- data (in place: a Home revisit updates, never rebuilds) ---------- #
     def set_backdrop(self, pixmap: QPixmap | None) -> None:
+        if pixmap is self._pix:
+            return
         self._pix = pixmap
+        self.update()
+
+    def has_backdrop(self) -> bool:
+        return self._pix is not None and not self._pix.isNull()
+
+    def set_meta(self, text: str | None) -> None:
+        """The second line under the name (#TileMeta); None/"" hides it."""
+        if not text:
+            if self._meta is not None and not self._meta.isHidden():
+                self._meta.hide()
+                self.update()  # the logo band grows back
+            return
+        if self._meta is None:
+            self._meta = QLabel()
+            self._meta.setObjectName("TileMeta")
+            self._meta.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self._meta.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+            self._lay.addWidget(self._meta)
+            self.update()
+        elif self._meta.isHidden():
+            self._meta.show()
+            self.update()
+        if self._meta.text() != text:
+            self._meta.setText(text)
+
+    def set_progress(self, progress: float | None) -> None:
+        progress = _clamp01(progress)
+        if progress == self._progress:
+            return
+        self._progress = progress
+        self._lay.setContentsMargins(10, 10, 10, 12 if progress is not None else 10)
         self.update()
 
     def set_state(self, hover: bool, down: bool, focus: bool) -> None:
@@ -712,60 +982,75 @@ class _BackdropTile(QFrame):
             self._hover, self._down, self._focus = hover, down, focus
             self.update()
 
+    # -- paint ------------------------------------------------------------ #
+    def _art(self) -> QPixmap:
+        """The static art for the current size / dpr / logo / meta band:
+        this tile's own slot, else the shared QPixmapCache (the same logo on
+        Continue + Favorites + the Favorites page), else rendered once."""
+        dpr = self.devicePixelRatioF() or 1.0
+        w, h = self.width(), self.height()
+        logo = self.has_backdrop()
+        meta = logo and self._meta is not None and not self._meta.isHidden()
+        ident = f"L{self._pix.cacheKey()}:{int(meta)}" if logo else f"A:{self._name}"
+        key = (w, h, dpr, ident)
+        if self._art_key == key and self._art_pm is not None:
+            return self._art_pm
+        _ensure_pixmap_cache()
+        ck = f"home-tile:{w}x{h}@{dpr:g}:{ident}"
+        pm = QPixmapCache.find(ck)
+        if pm is None or pm.isNull():
+            pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            rect = QRectF(0, 0, w, h)
+            p.setClipPath(self._shape)
+            if logo:
+                # the logo sits in a band that never meets the chip row
+                # (top) or the name / meta lines (bottom)
+                bottom = _TILE_META_BAND if meta else _TILE_NAME_BAND
+                band = QRectF(w * 0.18, _TILE_CHIP_BAND, w * 0.64, h - _TILE_CHIP_BAND - bottom)
+                _paint_logo_art(p, rect, self._pix, self._name, band, 8)
+            else:
+                # no logo: the channel's generative scene (stable per name)
+                paint_poster_art(p, rect, self._name, show_title=False)
+            p.end()
+            QPixmapCache.insert(ck, pm)
+        self._art_pm, self._art_key = pm, key
+        return pm
+
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()), 14, 14)
-        p.setClipPath(path)
-        if self._pix is not None and not self._pix.isNull():
-            # real logo: neutral base + contained logo (never stretched)
-            base = QLinearGradient(0, 0, self.width(), self.height())
-            base.setColorAt(0.0, _tinted(theme.ACCENT_DEEP, 70))
-            base.setColorAt(1.0, QColor(theme.CARD))
-            p.fillRect(self.rect(), QBrush(base))
-            box = QSize(int(self.width() * 0.82), int(self.height() * 0.60))
-            sp = self._pix.scaled(
-                box,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            x = (self.width() - sp.width()) // 2
-            y = max(8, (int(self.height() * 0.62) - sp.height()) // 2 + 4)
-            p.drawPixmap(x, y, sp)
-        else:
-            # no logo: vivid per-channel gradient + call-sign initials
-            paint_hue_block(
-                p,
-                QRectF(self.rect()),
-                QRectF(0, 0, self.width(), self.height() * 0.66),
-                self._hue,
-                self._initials,
-                28,
-            )
+        p.drawPixmap(0, 0, self._art())
+        path = self._shape
+        w, h = self.width(), self.height()
         # bottom scrim so the name reads (eased off on hover: the art
         # "lights up" under the pointer)
-        scrim = QLinearGradient(0, 0, 0, self.height())
+        scrim = QLinearGradient(0, 0, 0, h)
         scrim.setColorAt(0.0, _tinted(theme.APP_BG, 0))
         scrim.setColorAt(0.5, _tinted(theme.APP_BG, 30 if self._hover else 60))
         scrim.setColorAt(1.0, _tinted(theme.APP_BG, 200 if self._hover else 220))
-        p.fillRect(self.rect(), QBrush(scrim))
+        p.fillPath(path, QBrush(scrim))
         if self._hover and not self._down:
-            p.fillRect(self.rect(), _tinted(theme.WHITE, 14))
+            p.fillPath(path, _tinted(theme.WHITE, 14))
         if self._down:
-            p.fillRect(self.rect(), _tinted(theme.APP_BG, 70))
+            p.fillPath(path, _tinted(theme.APP_BG, 70))
         if self._progress is not None:
-            # resume progress: a 3px accent bar along the bottom edge
-            track = QRectF(0, self.height() - 4, self.width(), 4)
+            # resume progress: a 4px accent bar along the bottom edge
+            p.save()
+            p.setClipPath(path)
+            track = QRectF(0, h - 4, w, 4)
             p.fillRect(track, _tinted(theme.WHITE, 40))
-            fill = QRectF(0, track.y(), self.width() * self._progress, 4)
-            grad = QLinearGradient(0, 0, self.width(), 0)
+            fill = QRectF(0, track.y(), w * self._progress, 4)
+            grad = QLinearGradient(0, 0, w, 0)
             grad.setColorAt(0.0, QColor(theme.ACCENT_HI))
             grad.setColorAt(1.0, QColor(theme.ACCENT))
             p.fillRect(fill, QBrush(grad))
+            p.restore()
         # border: hairline at rest, accent on hover, 2px accent focus ring
-        p.setClipping(False)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self._focus:
             p.setPen(QPen(QColor(theme.ACCENT_HI), 2))
@@ -780,20 +1065,21 @@ class _BackdropTile(QFrame):
 
 
 class _TileCard(_Clickable):
-    """Clickable carousel/grid tile: a _BackdropTile (+ optional caption)
-    that mirrors this frame's hover / pressed / keyboard-focus state."""
+    """Clickable carousel/grid tile: a _BackdropTile that mirrors this
+    frame's hover / pressed / keyboard-focus state. Every shelf has the
+    same pitch: the "when" / resume line lives INSIDE the tile (#TileMeta),
+    never as a caption under it."""
 
-    def __init__(self, tile: _BackdropTile, caption: str | None = None) -> None:
+    def __init__(self, tile: _BackdropTile) -> None:
         super().__init__("TileCol")
         self.tile = tile
+        self.item = None    # what a click opens — refreshed when the card is reused
+        self.ident: tuple = ()  # _item_ident(item): equal ident = identical tile
+        self.logo_url = ""  # re-requested on a skipped rebuild if it never landed
         cl = QVBoxLayout(self)
         cl.setContentsMargins(0, 0, 0, 0)
-        cl.setSpacing(6)
+        cl.setSpacing(0)
         cl.addWidget(tile)
-        if caption:
-            cap = QLabel(caption)
-            cap.setObjectName("TileCaption")
-            cl.addWidget(cap)
 
     def _state_changed(self) -> None:
         self.tile.set_state(self._hovered, self._down, self.has_kb_focus())
@@ -855,33 +1141,40 @@ class _SearchRow(QFrame):
         title.setObjectName("SearchRowName")
         title.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         title.setAlignment(_left)
+        title.setMaximumWidth(640)
         meta = QLabel(_elide(_search_meta(kind, obj), 60))
         meta.setObjectName("SearchRowMeta")
         meta.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         meta.setAlignment(_left)
+        meta.setMaximumWidth(640)
         col = QVBoxLayout()
         col.setSpacing(2)
-        col.addWidget(title)
+        if kind == "channel":
+            # the LIVE status sits WITH the name it describes (V11), not
+            # 900px away at the row's far edge. Red-tint (not neutral-dark
+            # like the carousel tile chip) and static, like the design.
+            name_row = QHBoxLayout()
+            name_row.setSpacing(9)
+            name_row.addWidget(title)
+            chip = QLabel("● LIVE")
+            chip.setObjectName("LiveChipRedFlat")
+            chip.setFont(theme.mono(9, QFont.Weight.Bold))
+            name_row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+            name_row.addStretch(1)
+            col.addLayout(name_row)
+        else:
+            col.addWidget(title)
         col.addWidget(meta)
         row = QHBoxLayout(self)
         row.setContentsMargins(13, 11, 13, 11)
         row.setSpacing(13)
         row.addWidget(logo)
         row.addLayout(col, 1)
-        if kind == "channel":
-            # Red-tint (not neutral-dark like the carousel tile chip) and
-            # static — the design doesn't pulse this one either.
-            chip = QLabel("● LIVE")
-            chip.setObjectName("LiveChipRedFlat")
-            chip.setFont(theme.mono(9, QFont.Weight.Bold))
-            row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        elif kind == "playlist":
+        # no trailing chevron: the whole row is the (hover / selected) target
+        if kind == "playlist":
             switch = QLabel("Switch")
             switch.setObjectName("SearchRowSwitch")
             row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
-        caret = QLabel()
-        caret.setPixmap(_chevron_pixmap())
-        row.addWidget(caret, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def key(self) -> tuple:
         """Identity of the result, stable across rebuilds of the list."""
@@ -915,18 +1208,6 @@ class _SearchRow(QFrame):
     def focusInEvent(self, event) -> None:  # noqa: N802
         super().focusInEvent(event)
         self.focused.emit(self)
-
-
-_CHEVRON_CACHE: dict[str, QPixmap] = {}
-
-
-def _chevron_pixmap() -> QPixmap:
-    """Search-row trailing caret, rendered once (rows are rebuilt per query)."""
-    pm = _CHEVRON_CACHE.get(theme.TEXT_FAINT)
-    if pm is None:
-        pm = nav_icon("chevron", theme.TEXT_FAINT, 15).pixmap(15, 15)
-        _CHEVRON_CACHE[theme.TEXT_FAINT] = pm
-    return pm
 
 
 class _NavButton(QPushButton):
@@ -975,10 +1256,18 @@ class _NavButton(QPushButton):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
-        if self.isChecked():
+        checked, ring = self.isChecked(), theme.focus_visible(self)
+        if checked or ring:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            theme.draw_active_rail(painter, self.rect())
+            if checked:
+                theme.draw_active_rail(painter, self.rect())
+            if ring:
+                # keyboard focus ring, painted here: the QSS border-left is
+                # the rail's reserved space, so a QSS ring would be lopsided
+                painter.setPen(QPen(theme.qcolor(theme.ACCENT_LINE), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
             painter.end()
 
 
@@ -1045,6 +1334,11 @@ class HomePage(QWidget):
         self._cat_icon = category_icon()
 
         self._playlist_cards: list[QWidget] = []
+        self._recent_cards: list[_TileCard] = []
+        self._fav_cards: list[_TileCard] = []
+        self._trend_cards: list[_TileCard] = []
+        # what each set_* last built (see set_profiles): section -> key
+        self._built: dict[str, object] = {}
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1217,11 +1511,17 @@ class HomePage(QWidget):
         # otherwise Qt forwards it (as a *Tab* focus change) to the next
         # focusable card on the incoming page — a stray ring + auto-scroll.
         cur = self._stack.currentWidget()
+        cur_index = self._stack.currentIndex()
         fw = QApplication.focusWidget()
-        if index != self._stack.currentIndex() and cur is not None and fw is not None \
+        if index != cur_index and cur is not None and fw is not None \
                 and cur.isAncestorOf(fw):
             self._stack.setFocus(Qt.FocusReason.OtherFocusReason)
-        self._stack.setCurrentIndex(index)
+        # A quick cross-fade between sidebar pages — NEVER when the Live TV
+        # page (it hosts the GL video) is leaving or arriving: grabbing a
+        # QOpenGLWidget is slow and the video must never sit under an overlay.
+        motion.crossfade(
+            self._stack, index, enabled=PAGE_LIVE not in (cur_index, index)
+        )
 
     def set_live_page(self, widget: QWidget) -> None:
         """Install the host's Live TV (channel browser + video) widget into
@@ -1294,10 +1594,7 @@ class HomePage(QWidget):
 
     # ---- dashboard -------------------------------------------------- #
     def _build_dashboard(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setObjectName("DashScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = _page_scroll(QScrollArea())
 
         content = QWidget()
         content.setObjectName("DashContent")
@@ -1314,36 +1611,43 @@ class HomePage(QWidget):
         self._hero.profile_clicked.connect(self._open_profile_menu)
         body.addWidget(self._hero)
 
-        # everything below the hero keeps a 40px side gutter
+        # everything below the hero keeps the page gutter (theme.PAGE_GUTTER)
         rows = QWidget()
         rb = QVBoxLayout(rows)
-        rb.setContentsMargins(40, 10, 40, 0)
+        rb.setContentsMargins(theme.PAGE_GUTTER, 10, theme.PAGE_GUTTER, 0)
         rb.setSpacing(26)  # between sections; header->row is tighter (10)
 
+        # Every tile shelf has ONE pitch: the "when" / resume line lives
+        # inside the tile (#TileMeta), so no shelf is taller than another.
+        tile_mid = _ROW_PAD_Y + _CARD_H // 2  # paddles centred on the cards
         self._recent_section = _section("Continue watching", link=True)
         self._recent_section.link_clicked.connect(self._go_live)
-        self._recent_row, self._recent_strip = _h_scroller(_CARD_H + 46)
+        self._recent_row, self._recent_strip = _h_scroller(paddle_y=tile_mid)
         self._recent_block = _section_block(self._recent_section, self._recent_row)
         rb.addWidget(self._recent_block)
 
         self._fav_section = _section("Your favorites", link=True)
         self._fav_section.link_clicked.connect(self._open_favorites)
-        self._fav_row, self._fav_strip = _h_scroller(_CARD_H + 20)
-        self._fav_empty = _empty_state(
+        self._fav_row, self._fav_strip = _h_scroller(paddle_y=tile_mid)
+        self._fav_empty = EmptyState(
+            "star",
             "No favorites yet",
             "Star a channel in Live TV (right-click → Favorite) to pin it here",
-            "star",
+            framed=True,
+            top_margin=18,
         )
         rb.addWidget(_section_block(self._fav_section, self._fav_row, self._fav_empty))
 
-        self._trend_section = _section("Trending", link=True)
+        self._trend_section = _section("More channels", link=True)
         self._trend_section.link_clicked.connect(self._go_live)
-        self._trend_row, self._trend_strip = _h_scroller(_CARD_H + 20)
+        self._trend_row, self._trend_strip = _h_scroller(paddle_y=tile_mid)
         self._trend_block = _section_block(self._trend_section, self._trend_row)
         rb.addWidget(self._trend_block)
         self._trend_block.hide()
 
-        self._playlist_row, self._playlist_strip = _h_scroller(96)
+        self._playlist_row, self._playlist_strip = _h_scroller(
+            72 + 2 * _ROW_PAD_Y + 4, paddle_y=_ROW_PAD_Y + 36
+        )
         rb.addWidget(_section_block(_section("Your playlists"), self._playlist_row))
 
         body.addWidget(rows)
@@ -1363,20 +1667,22 @@ class HomePage(QWidget):
     def _open_profile_menu(self) -> None:
         """Profile switcher popped under the hero's profile chip."""
         menu = QMenu(self)
+        menu.setMinimumWidth(250)
+        add_header(menu, "Playlists", f"{len(self._profiles)} saved on this PC",
+                   str(len(self._profiles)) if self._profiles else None)
         # Drawn glyphs, never text symbols: U+FF0B "＋" isn't in either
-        # bundled font and rendered as a tofu box. Inactive rows get a blank
-        # icon of the same size so every label stays aligned.
-        blank = QPixmap(16, 16)
-        blank.fill(Qt.GlobalColor.transparent)
+        # bundled font and rendered as a tofu box.
         for profile in self._profiles:
             active = profile.name == self._active_name
-            icon = nav_icon("check_circle", theme.ACCENT_HI, 16) if active else QIcon(blank)
+            icon = nav_icon("user", theme.ACCENT_HI if active else theme.TEXT_DIM, 18)
             act = menu.addAction(icon, profile.name)
+            act.setCheckable(True)
+            act.setChecked(active)
             act.triggered.connect(
                 lambda _=False, p=profile: self.profile_chosen.emit(p)
             )
         menu.addSeparator()
-        add = menu.addAction(nav_icon("plus", theme.ACCENT_HI, 16), "Add playlist")
+        add = menu.addAction(nav_icon("plus_circle", theme.ACCENT_HI, 18), "Add playlist")
         add.triggered.connect(self.add_profile_requested)
         chip = self._hero._profile_chip
         menu.exec(chip.mapToGlobal(QPoint(0, chip.height() + 4)))
@@ -1420,17 +1726,14 @@ class HomePage(QWidget):
 
     # ---- favorites page --------------------------------------------- #
     def _build_favorites_page(self) -> QWidget:
-        scroll = _ResizeScroll()
-        scroll.setObjectName("DashScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = _page_scroll(_ResizeScroll())
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.resized.connect(self._relayout_favorites)
         self._fav_scroll = scroll
         content = QWidget()
         content.setObjectName("DashContent")
         body = QVBoxLayout(content)
-        body.setContentsMargins(34, 26, 34, 30)
+        body.setContentsMargins(theme.PAGE_GUTTER, theme.PAGE_TOP, theme.PAGE_GUTTER, 30)
         body.setSpacing(18)
         header, self._fav_page_sub = _page_header("Favorites", " ", with_sub=True)
         body.addWidget(header)
@@ -1441,11 +1744,13 @@ class HomePage(QWidget):
         host = QWidget()
         host.setLayout(self._fav_grid)
         body.addWidget(host)
-        self._fav_page_empty = _empty_state(
+        self._fav_page_empty = EmptyState(
+            "star",
             "No favorites yet",
             "Right-click a channel in Live TV and choose Favorite to pin it here",
-            "star",
+            "Browse Live TV",
         )
+        self._fav_page_empty.action_clicked.connect(self._go_live)
         body.addWidget(self._fav_page_empty)
         body.addStretch(1)
         scroll.setWidget(content)
@@ -1453,7 +1758,7 @@ class HomePage(QWidget):
 
     def _relayout_favorites(self, force: bool = False) -> None:
         """Reflow the Favorites grid to as many fixed-size tiles as fit."""
-        avail = self._fav_scroll.viewport().width() - 68  # 34px margins x2
+        avail = self._fav_scroll.viewport().width() - 2 * theme.PAGE_GUTTER
         cols = max(1, (avail + _FAV_GAP) // (_CARD_W + _FAV_GAP))
         if cols == self._fav_cols and not force:
             return
@@ -1474,8 +1779,17 @@ class HomePage(QWidget):
     def _build_search_page(self) -> QWidget:
         page = QWidget()
         page.setObjectName("DashContent")
-        body = QVBoxLayout(page)
-        body.setContentsMargins(34, 26, 34, 24)
+        # one reading column on the page keyline, capped at _MEASURE (V11):
+        # a 1,300px-wide result row made the eye jump from name to chip
+        outer = QHBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        column = QWidget()
+        column.setMaximumWidth(_MEASURE + 2 * theme.PAGE_GUTTER)
+        outer.addWidget(column, 1)
+        outer.addStretch(0)
+        body = QVBoxLayout(column)
+        body.setContentsMargins(theme.PAGE_GUTTER, theme.PAGE_TOP, theme.PAGE_GUTTER, 24)
         body.setSpacing(12)
         body.addWidget(_page_header("Search"))
         self._search_input = QLineEdit()
@@ -1487,12 +1801,9 @@ class HomePage(QWidget):
         self._search_input.addAction(
             nav_icon("search", theme.ACCENT_HI, 19), QLineEdit.ActionPosition.LeadingPosition
         )
-        self._search_clear = self._search_input.addAction(
-            nav_icon("x", theme.TEXT_DIM, 12), QLineEdit.ActionPosition.TrailingPosition
-        )
-        self._search_clear.setToolTip("Clear  (Esc)")
-        self._search_clear.setVisible(False)
-        self._search_clear.triggered.connect(self._clear_search)
+        # Qt's own clear button: the same filled clear chip as the Live TV
+        # filter and the library search (shown only while there is text)
+        self._search_input.setClearButtonEnabled(True)
         # Debounced: typing only restarts the timer; the (index-backed) scan
         # and the result-row rebuild run once the user pauses.
         self._search_timer = QTimer(self)
@@ -1526,12 +1837,10 @@ class HomePage(QWidget):
         self._filter_row.addWidget(self._search_count, 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(self._filter_row)
 
-        self._search_hint = _empty_state(
-            "Find anything",
-            "Type a channel, category, playlist, movie or series name. "
-            "Use ↑ ↓ to move through results and Enter to open one.",
-            "search",
-        )
+        # ONE EmptyState for "Find anything" and "No matches" (set_content
+        # swaps the composition; see _show_search_state)
+        self._search_hint = EmptyState("search", "", top_margin=40)
+        self._show_search_state("")
         body.addWidget(self._search_hint)
 
         self._results_host = QWidget()
@@ -1539,10 +1848,7 @@ class HomePage(QWidget):
         self._results_box = QVBoxLayout(self._results_host)
         self._results_box.setContentsMargins(0, 2, 6, 8)
         self._results_box.setSpacing(4)
-        scroll = QScrollArea()
-        scroll.setObjectName("DashScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = _page_scroll(QScrollArea())
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self._results_host)
         scroll.hide()
@@ -1560,16 +1866,31 @@ class HomePage(QWidget):
         return page
 
     def _on_search_text(self, text: str) -> None:
-        self._search_clear.setVisible(bool(text))
         if text.strip():
             self._search_timer.start()
         else:
             self._search_timer.stop()
             self._run_search()  # clearing is instant
 
-    def _clear_search(self) -> None:
-        self._search_input.clear()
-        self._search_input.setFocus()
+    def _show_search_state(self, query_text: str) -> None:
+        """The search EmptyState: "Find anything" with no query, else the
+        "No matches" variant (with a loading hint while the Movies/Series
+        catalogues are still on their way)."""
+        if not query_text:
+            self._search_hint.set_content(
+                "search",
+                "Find anything",
+                "Type a channel, category, playlist, movie or series name. "
+                "Use ↑ ↓ to move through results and Enter to open one.",
+            )
+            return
+        loading = self._vod_poll.isActive()
+        self._search_hint.set_content(
+            "search",
+            f"No matches for “{_elide(query_text, 40)}”",
+            "Loading movies and series — matches will appear here…"
+            if loading else "Try a shorter name, or a different filter above.",
+        )
 
     def _set_search_filter(self, key: str) -> None:
         self._search_filter = key
@@ -1687,6 +2008,7 @@ class HomePage(QWidget):
         self._search_hint.setVisible(not query)
         self._results_scroll.setVisible(bool(query))
         if not query:
+            self._show_search_state("")
             self._search_count.setText("")
             self._results_host.setUpdatesEnabled(True)
             return
@@ -1718,14 +2040,10 @@ class HomePage(QWidget):
             f"{total_all:,} result{'s' if total_all != 1 else ''}" if total_all else ""
         )
         if not groups:
-            loading = self._vod_poll.isActive()
-            self._results_box.addWidget(_empty_state(
-                f"No matches for “{_elide(text.strip(), 40)}”",
-                "Loading movies and series — matches will appear here…"
-                if loading else "Try a shorter name, or a different filter above.",
-                "search",
-            ))
-            self._results_box.addStretch(1)
+            # the same EmptyState as "Find anything", not a second design
+            self._show_search_state(text.strip())
+            self._results_scroll.hide()
+            self._search_hint.show()
             self._results_host.setUpdatesEnabled(True)
             return
         for label, kind, items, total in groups:
@@ -1841,14 +2159,15 @@ class HomePage(QWidget):
 
     # ---- settings page ---------------------------------------------- #
     def _build_settings_page(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setObjectName("DashScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = _page_scroll(QScrollArea())
         content = QWidget()
         content.setObjectName("DashContent")
+        # one column on the page keyline, capped at _MEASURE (V11): a toggle
+        # 1,200px right of its label is an eye jump per row. The scroll area
+        # keeps the content left-aligned; the viewport (APP_BG) fills the rest.
+        content.setMaximumWidth(_MEASURE + 2 * theme.PAGE_GUTTER)
         body = QVBoxLayout(content)
-        body.setContentsMargins(34, 26, 34, 30)
+        body.setContentsMargins(theme.PAGE_GUTTER, theme.PAGE_TOP, theme.PAGE_GUTTER, 30)
         body.setSpacing(16)
         body.addWidget(
             _page_header("Settings", "Playback, appearance and your account")
@@ -2031,16 +2350,11 @@ class HomePage(QWidget):
         b_keys.clicked.connect(self.hotkeys_requested)
         b_add = _app_action_row("plus_circle", "Add a playlist")
         b_add.clicked.connect(self.add_profile_requested)
-        # No dedicated "About" signal exists yet — reuse the account-info
-        # entry point (info icon) here rather than the account card's own
-        # duplicate button, matching the design's 2x2 grid without inventing
-        # new behaviour.
-        b_acct = _app_action_row("info", "Account info")
-        b_acct.clicked.connect(self.account_requested)
+        # "Account info" lives on the account card above (next to Edit) —
+        # one entry point, not the same dialog twice 600px apart (V11).
         grid.addWidget(b_upd, 0, 0)
         grid.addWidget(b_keys, 0, 1)
-        grid.addWidget(b_add, 1, 0)
-        grid.addWidget(b_acct, 1, 1)
+        grid.addWidget(b_add, 0, 2)
         ac.addLayout(grid)
         body.addWidget(act_card)
 
@@ -2075,9 +2389,19 @@ class HomePage(QWidget):
     # ------------------------------------------------------------------ #
     # Public API (called by MainWindow)
     # ------------------------------------------------------------------ #
+    # Every setter below that builds widgets remembers what it last built
+    # (self._built[section]) and returns early when a Home revisit passes
+    # the same data again — the host re-sends everything on each visit, and
+    # rebuilding ~40 tiles cost 60-85 ms per visit. Values that change
+    # without changing the tile ("5m ago", resume %) are updated in place.
     def set_profiles(self, profiles, active_name: str) -> None:
         self._profiles = list(profiles)
         self._active_name = active_name
+        key = (tuple((p.name, getattr(p, "host", "")) for p in self._profiles), active_name)
+        if self._built.get("profiles") == key:
+            self._rebuild_playlists()  # its own key: the meta line may differ
+            return
+        self._built["profiles"] = key
         self._hero.set_profile(active_name)
         self._rebuild_playlists()
         can_remove = len(self._profiles) > 1
@@ -2115,7 +2439,13 @@ class HomePage(QWidget):
         """Feature ``name`` in the hero. ``live=False`` switches the hero to
         its VOD "Continue watching / Resume" variant (no LIVE pill, no EPG
         wording) and ``progress`` (0..1) shows how far in the item is.
-        Resets the hero logo — a real one arrives via set_continue_logo."""
+        Resets the hero logo — a real one arrives via set_continue_logo.
+        The same arguments again (a Home revisit) change nothing: the hero
+        keeps its logo, tone and any EPG line set_now_next put there."""
+        key = (name or "", subtitle or "", bool(live), progress)
+        if self._built.get("hero") == key:
+            return
+        self._built["hero"] = key
         self._bump_gen("hero")
         self._featured_name = name or ""
         self._featured_live = live
@@ -2124,11 +2454,12 @@ class HomePage(QWidget):
             self._hero.set_featured(name, None, live=live)
             if live:
                 # program line = category fallback (EPG overrides via
-                # set_now_next); the 4K/HD chip carries the quality.
-                self._hero.set_program(
-                    clean_name(subtitle) or "Live now", "Live now" if subtitle else "",
-                    None, True,
-                )
+                # set_now_next); the 4K/HD chip carries the quality and the
+                # LIVE pill says "live" — never a second "Live now" line.
+                program = clean_name(subtitle)
+                if program.strip().lower() == "live now":
+                    program = ""
+                self._hero.set_program(program, "", None, True)
             else:
                 self._hero.set_program(clean_name(subtitle), "", progress, False)
         else:
@@ -2143,32 +2474,51 @@ class HomePage(QWidget):
         if url:
             self._request_logo(url, self._hero.set_logo, "hero")
 
-    def set_now_next(self, now: str | None, nxt: str | None, fraction: float) -> None:
+    def set_now_next(
+        self,
+        now: str | None,
+        nxt: str | None,
+        fraction: float,
+        *,
+        start=None,
+        end=None,
+    ) -> None:
         """Drive the hero's program/sub lines + progress from best-effort EPG
-        (ignored in the empty 'welcome' state and for a VOD hero)."""
+        (ignored in the empty 'welcome' state and for a VOD hero).
+        ``start`` / ``end`` (epoch seconds or datetimes) of the current
+        programme add a mono "15:00 – 15:30 · 18 min left" line."""
         if not getattr(self._hero, "_has_content", False):
             return
         if not getattr(self, "_featured_live", True):
             return
         if now:
-            sub = f"Up next · {clean_name(nxt)}" if nxt else "Live now"
-            self._hero.set_program(clean_name(now), sub, fraction, True)
-        elif nxt:
+            sub = f"Up next · {clean_name(nxt)}" if nxt else ""
             self._hero.set_program(
-                f"Up next · {clean_name(nxt)}", "Live now", None, True
+                clean_name(now), sub, fraction, True, times=_programme_times(start, end)
             )
+        elif nxt:
+            self._hero.set_program(f"Up next · {clean_name(nxt)}", "", None, True)
 
     def set_trending(self, category: str | None, items) -> None:
-        """Populate the 'Trending in {category}' carousel; hide it if empty."""
-        self._bump_gen("trend")
-        self._trend_section.setText(
-            f"Trending in {clean_name(category)}" if category else "Trending"
-        )
+        """The 'From {category}' carousel (the first channels of the list the
+        Live TV page shows — honest copy, not a 'trending' claim). ``None`` /
+        an empty ``items`` hides the shelf."""
+        items = list(items or [])
+        label = _from_label(category)
+        rows = [(s, None, None) for s in items]
+        key = (label, tuple(_item_ident(s) for s in items))
+        if self._built.get("trend") == key:
+            for card, (item, when, frac) in zip(self._trend_cards, rows):
+                self._update_card(card, item, when, frac)
+            self._retry_logos(self._trend_cards, "trend")
+            return
+        self._built["trend"] = key
+        self._trend_section.setText(label)
         self._trend_block.setVisible(bool(items))
-        _clear_layout(self._trend_strip)
-        for stream in items:
-            self._trend_strip.addWidget(self._make_tile(stream, section="trend"))
-        self._trend_strip.addStretch(1)
+        self._trend_cards = self._refill_strip(
+            self._trend_strip, self._trend_cards, rows, "trend"
+        )
+        self._retab_dashboard()
 
     def set_stats(
         self,
@@ -2205,46 +2555,70 @@ class HomePage(QWidget):
         shim (anything with ``.name``/``.icon``/``.kind``).
         ``progress_lookup(item) -> float | None`` (0..1) draws a resume bar
         on that tile; live channels normally return None. Live tiles emit
-        ``channel_chosen``; every other kind emits ``media_chosen``."""
-        self._bump_gen("recent")
+        ``channel_chosen``; every other kind emits ``media_chosen``.
+        The same items again only refresh each tile's "when" line and
+        resume bar in place."""
         self._recent = list(items)
-        _clear_layout(self._recent_strip)
-        self._recent_block.setVisible(bool(items))
-        for item, when in items:
+        rows = []
+        for item, when in self._recent:
             frac = None
             if progress_lookup is not None:
                 try:
                     frac = progress_lookup(item)
                 except Exception:  # a bad lookup must never break the row
                     frac = None
-            self._recent_strip.addWidget(
-                self._make_tile(item, when, section="recent", progress=frac)
+            rows.append((item, when, frac))
+        key = tuple(_item_ident(item) for item, _when, _frac in rows)
+        if self._built.get("recent") == key:
+            for card, (item, when, frac) in zip(self._recent_cards, rows):
+                self._update_card(card, item, when, frac)
+            self._retry_logos(self._recent_cards, "recent")
+        else:
+            # a play prepends one item: only that tile is built, the rest
+            # are reused and re-ordered (_refill_strip)
+            self._built["recent"] = key
+            self._recent_block.setVisible(bool(rows))
+            self._recent_cards = self._refill_strip(
+                self._recent_strip, self._recent_cards, rows, "recent"
             )
-        self._recent_strip.addStretch(1)
+            self._retab_dashboard()
         self._search_fallback = list(self._favorites) + [
             s for s, _ in self._recent if getattr(s, "kind", "live") == "live"
         ]
 
     def set_favorites(self, streams) -> None:
-        self._bump_gen("fav")
         self._favorites = list(streams)
-        # dashboard row
-        _clear_layout(self._fav_strip)
-        self._fav_row.setVisible(bool(streams))
-        self._fav_empty.setVisible(not streams)
-        for stream in streams:
-            self._fav_strip.addWidget(self._make_tile(stream, section="fav"))
-        self._fav_strip.addStretch(1)
-        # favorites sub-page grid (reflowed to the viewport width)
-        _clear_layout(self._fav_grid)
-        self._fav_tiles = [self._make_tile(s, section="fav") for s in streams]
-        self._fav_page_empty.setVisible(not streams)
-        n = len(streams)
-        self._fav_page_sub.setText(
-            f"{n} channel{'s' if n != 1 else ''} · Enter or click to watch"
-            if n else "Channels you star show up here"
-        )
-        self._relayout_favorites(force=True)
+        streams = self._favorites
+        rows = [(s, None, None) for s in streams]
+        key = tuple(_item_ident(s) for s in streams)
+        if self._built.get("fav") == key:
+            for cards in (self._fav_cards, self._fav_tiles):
+                for card, (item, when, frac) in zip(cards, rows):
+                    self._update_card(card, item, when, frac)
+            self._retry_logos(self._fav_cards, "fav")
+            self._retry_logos(self._fav_tiles, "favpage")
+        else:
+            self._built["fav"] = key
+            # dashboard row
+            self._fav_row.setVisible(bool(streams))
+            self._fav_empty.setVisible(not streams)
+            self._fav_cards = self._refill_strip(self._fav_strip, self._fav_cards, rows, "fav")
+            # favorites sub-page grid (reflowed to the viewport width; its
+            # own logo section, so the row's requests are never voided)
+            tiles, gone = self._reuse_cards(self._fav_tiles, rows, "favpage")
+            _park_focus(self._fav_grid.parentWidget(), gone)
+            for tile in gone:
+                tile.setParent(None)
+                tile.deleteLater()
+            self._fav_tiles = tiles
+            self._fav_page_empty.setVisible(not streams)
+            n = len(streams)
+            self._fav_page_sub.setText(
+                f"{n} channel{'s' if n != 1 else ''} · Enter or click to watch"
+                if n else "Channels you star show up here"
+            )
+            self._relayout_favorites(force=True)
+            self._retab_dashboard()
         # keep a small fallback search pool until the full index loads
         self._search_fallback = list(streams) + [
             s for s, _ in self._recent if getattr(s, "kind", "live") == "live"
@@ -2285,6 +2659,9 @@ class HomePage(QWidget):
     def set_decoder(self, text: str, hardware: bool) -> None:
         """Settings' decoder pill. Empty / "—" text = nothing decoded yet ->
         a neutral "Idle" chip (never a bare dash)."""
+        if self._built.get("decoder") == (text, bool(hardware)):
+            return  # pushed on every Home visit: skip the re-polish
+        self._built["decoder"] = (text, bool(hardware))
         idle = not text or text.strip() in ("—", "-", "?")
         state = "idle" if idle else ("hw" if hardware else "sw")
         self._dec_text.setText("Idle" if idle else text)
@@ -2311,6 +2688,10 @@ class HomePage(QWidget):
         """``connections``: an ``(active, max)`` tuple (either may be None)
         or a preformatted "A / M" string; an unknown active count renders as
         "M max", never a literal '?'."""
+        key = (name, status, expires, repr(connections))
+        if self._built.get("account") == key:
+            return  # pushed on every Home visit
+        self._built["account"] = key
         self._acc_name.setText(clean_name(name) if name else "—")
         self._acc_avatar.setPixmap(_avatar_pixmap(name or "?", 52, 14))
         status_txt = str(status or "").strip()
@@ -2335,11 +2716,21 @@ class HomePage(QWidget):
     def _rebuild_playlists(self) -> None:
         if not hasattr(self, "_playlist_strip"):
             return
+        key = tuple(
+            (p.name, p.name == self._active_name,
+             self._playlist_meta(p, p.name == self._active_name))
+            for p in self._profiles
+        )
+        if self._built.get("playlists") == key:
+            return
+        self._built["playlists"] = key
         _clear_layout(self._playlist_strip)
-        for profile in self._profiles:
-            self._playlist_strip.addWidget(self._make_playlist_card(profile))
-        self._playlist_strip.addWidget(self._make_add_card())
+        self._playlist_cards = [self._make_playlist_card(p) for p in self._profiles]
+        self._playlist_cards.append(self._make_add_card())
+        for card in self._playlist_cards:
+            self._playlist_strip.addWidget(card)
         self._playlist_strip.addStretch(1)
+        self._retab_dashboard()
 
     def _playlist_meta(self, profile, is_active: bool) -> str:
         if is_active:
@@ -2417,28 +2808,121 @@ class HomePage(QWidget):
         when: str | None = None,
         section: str = "fav",
         progress: float | None = None,
-    ) -> QWidget:
+    ) -> _TileCard:
         """A clickable landscape tile for a live Stream, Movie, Episode or
         VOD Stream shim. Live -> ``channel_chosen``; anything else ->
-        ``media_chosen`` (the host resumes it)."""
+        ``media_chosen`` (the host resumes it). ``when`` is the in-tile
+        #TileMeta line ("5m ago")."""
         live = getattr(item, "kind", "live") == "live"
         name, badge = _tile_title(item)
         tile = _BackdropTile(
-            name, live=live, quality=quality_of(name), badge=badge, progress=progress
+            name, live=live, quality=quality_of(name), badge=badge,
+            progress=progress, meta=when,
         )
-        card = _TileCard(tile, when)
-        tip = clean_name(name)
-        if progress is not None and not live:
-            tip += f"  ·  {int(round(max(0.0, min(1.0, progress)) * 100))}% watched"
-        card.setToolTip(tip)
-        card.setAccessibleName(tip)
-        if live:
-            card.clicked.connect(lambda s=item: self.channel_chosen.emit(s))
-        else:
-            card.clicked.connect(lambda s=item: self.media_chosen.emit(s))
-        if getattr(item, "icon", None):
-            self._request_logo(item.icon, tile.set_backdrop, section)
+        card = _TileCard(tile)
+        card.item = item
+        card.ident = _item_ident(item)
+        self._set_tile_tip(card, item, progress)
+        # reads card.item at click time: a reused card opens its CURRENT item
+        card.clicked.connect(lambda c=card: self._on_tile_clicked(c))
+        card.logo_url = getattr(item, "icon", None) or ""
+        if card.logo_url:
+            self._request_logo(card.logo_url, tile.set_backdrop, section)
         return card
+
+    def _on_tile_clicked(self, card: _TileCard) -> None:
+        item = card.item
+        if getattr(item, "kind", "live") == "live":
+            self.channel_chosen.emit(item)
+        else:
+            self.media_chosen.emit(item)
+
+    def _update_card(self, card: _TileCard, item, when, progress) -> None:
+        """Point a kept card (identical tile) at the newest ``item`` and
+        refresh what changes per visit: the #TileMeta line, the resume bar."""
+        card.item = item
+        card.tile.set_meta(when)
+        card.tile.set_progress(progress)
+        self._set_tile_tip(card, item, progress)
+
+    def _reuse_cards(self, old_cards, rows, section: str):
+        """Cards for ``rows`` ((item, when, progress) ...), REUSING each old
+        card whose tile is identical (same _item_ident) and building only
+        the new ones. Returns ``(cards in row order, unused old cards)`` —
+        the caller deletes the unused ones."""
+        pool: dict[tuple, list[_TileCard]] = {}
+        for card in old_cards:
+            if shiboken6.isValid(card):
+                pool.setdefault(card.ident, []).append(card)
+        self._bump_gen(section)
+        cards, kept = [], []
+        for item, when, frac in rows:
+            bucket = pool.get(_item_ident(item))
+            if bucket:
+                card = bucket.pop(0)
+                self._update_card(card, item, when, frac)
+                kept.append(card)
+            else:
+                card = self._make_tile(item, when, section=section, progress=frac)
+            cards.append(card)
+        # the bump voided the kept cards' still-pending logo callbacks
+        self._retry_logos(kept, section)
+        return cards, [c for bucket in pool.values() for c in bucket]
+
+    def _refill_strip(self, strip: QHBoxLayout, old_cards, rows, section: str) -> list:
+        """Re-populate a carousel ``strip`` for ``rows`` in order: identical
+        tiles are kept and re-ordered, new ones built, the rest deleted
+        (after a play, Continue watching builds ONE tile, not twelve)."""
+        cards, gone = self._reuse_cards(old_cards, rows, section)
+        _park_focus(strip.parentWidget(), gone)
+        while strip.count():
+            strip.takeAt(0)  # detach only: kept cards stay children of the strip host
+        for card in gone:
+            card.setParent(None)
+            card.deleteLater()
+        for card in cards:
+            strip.addWidget(card)
+        strip.addStretch(1)
+        return cards
+
+    @staticmethod
+    def _set_tile_tip(card: _TileCard, item, progress: float | None) -> None:
+        tip = clean_name(_tile_title(item)[0])
+        if progress is not None and getattr(item, "kind", "live") != "live":
+            tip += f"  ·  {int(round(max(0.0, min(1.0, progress)) * 100))}% watched"
+        if card.toolTip() != tip:
+            card.setToolTip(tip)
+            card.setAccessibleName(tip)
+
+    def _retry_logos(self, cards, section: str) -> None:
+        """After a skipped rebuild: re-request each logo that never landed.
+        The loader answers from its cache at once or joins the fetch still
+        in flight (whose own late callback also still lands — the section's
+        generation did not change), so this costs a dict lookup per tile."""
+        for card in cards:
+            if card.logo_url and shiboken6.isValid(card) and not card.tile.has_backdrop():
+                self._request_logo(card.logo_url, card.tile.set_backdrop, section)
+
+    def _retab_dashboard(self) -> None:
+        """Tab order = visual order. Rebuilt tiles are otherwise appended to
+        the END of the focus chain (after the playlists below them), so
+        after every rebuild: hero -> each shelf's See all -> its tiles ->
+        playlists."""
+        if not hasattr(self, "_playlist_strip"):
+            return
+        h = self._hero
+        chain: list[QWidget] = [h._search_pill, h._profile_chip, h._watch, h._fav, h._guide_btn]
+        for header, cards in (
+            (self._recent_section, self._recent_cards),
+            (self._fav_section, self._fav_cards),
+            (self._trend_section, self._trend_cards),
+        ):
+            if header._link is not None:
+                chain.append(header._link)
+            chain.extend(cards)
+        chain.extend(self._playlist_cards)
+        for a, b in zip(chain, chain[1:]):
+            QWidget.setTabOrder(a, b)
 
     def _bump_gen(self, section: str) -> None:
         self._logo_gen[section] = self._logo_gen.get(section, 0) + 1
@@ -2636,11 +3120,16 @@ class _ToggleSwitch(QWidget):
 
     toggled = Signal(bool)
 
+    _RING = 2  # px around the 44x26 track reserved for the focus ring
+
     def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._checked = checked
-        self.setFixedSize(44, 26)
+        self.setFixedSize(44 + 2 * self._RING, 26 + 2 * self._RING)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Tab-reachable (S10) — TabFocus, so a click leaves no ring behind
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def isChecked(self) -> bool:  # noqa: N802 (keeps QCheckBox-style call sites)
         return self._checked
@@ -2660,45 +3149,58 @@ class _ToggleSwitch(QWidget):
             self.setChecked(not self._checked)
         super().mouseReleaseEvent(event)
 
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in _ACTIVATE_KEYS and not event.isAutoRepeat():
+            event.accept()
+            self.setChecked(not self._checked)
+            return
+        super().keyPressEvent(event)
+
+    # hover tint + focus ring are painted, so these just repaint
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        track = QRectF(self.rect()).adjusted(self._RING, self._RING, -self._RING, -self._RING)
+        hover = self.underMouse()
+        if self._checked:
+            fill = QColor(theme.ACCENT_HI if hover else theme.ACCENT)
+        else:
+            # hover lightens the off track a quarter of the way to TEXT_DIM
+            a, b = QColor(theme.TOGGLE_OFF), QColor(theme.TEXT_DIM)
+            t = 0.25 if hover else 0.0
+            fill = QColor(
+                round(a.red() + (b.red() - a.red()) * t),
+                round(a.green() + (b.green() - a.green()) * t),
+                round(a.blue() + (b.blue() - a.blue()) * t),
+            )
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.ACCENT if self._checked else theme.TOGGLE_OFF))
-        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 13, 13)
-        d = self.height() - 6
-        x = self.width() - d - 3 if self._checked else 3
+        p.setBrush(fill)
+        p.drawRoundedRect(track, 13, 13)
+        d = track.height() - 6
+        x = track.right() - d - 3 if self._checked else track.left() + 3
         p.setBrush(QColor(theme.WHITE))
-        p.drawEllipse(QRectF(x, 3, d, d))
+        p.drawEllipse(QRectF(x, track.top() + 3, d, d))
+        if theme.focus_visible(self):
+            p.setPen(QPen(theme.qcolor(theme.ACCENT_LINE), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 15, 15)
         p.end()
-
-
-def _empty_state(title: str, hint: str, icon: str | None = None) -> QWidget:
-    """Title + hint, optionally led by a 40px accent-tinted icon block
-    (#EmptyIcon) so an empty section reads as intentional, not broken."""
-    box = QFrame()
-    box.setObjectName("EmptyState")
-    row = QHBoxLayout(box)
-    row.setContentsMargins(4, 8, 4, 8)
-    row.setSpacing(14)
-    if icon:
-        block = QLabel()
-        block.setObjectName("EmptyIcon")
-        block.setFixedSize(40, 40)
-        block.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        block.setPixmap(nav_icon(icon, theme.ACCENT_HI, 18).pixmap(18, 18))
-        row.addWidget(block, 0, Qt.AlignmentFlag.AlignVCenter)
-    col = QVBoxLayout()
-    col.setSpacing(3)
-    t = QLabel(title)
-    t.setObjectName("EmptyTitle")
-    h = QLabel(hint)
-    h.setObjectName("EmptyHint")
-    h.setWordWrap(True)
-    col.addWidget(t)
-    col.addWidget(h)
-    row.addLayout(col, 1)
-    return box
 
 
 class _ResizeScroll(QScrollArea):
@@ -2709,6 +3211,50 @@ class _ResizeScroll(QScrollArea):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self.resized.emit()
+
+
+def _item_ident(item) -> tuple:
+    """Everything a carousel tile shows of ``item`` except the per-visit
+    "when" line / resume bar: equal idents = an identical tile, so a Home
+    revisit can keep it instead of rebuilding."""
+    return (
+        getattr(item, "kind", "live"), getattr(item, "id", None),
+        *_tile_title(item), getattr(item, "icon", None),
+    )
+
+
+_COUNT_SUFFIX = re.compile(r"\s*\(\s*[\d,.]+\s*\)\s*$")
+
+
+def _from_label(category: str | None) -> str:
+    """'From {category}' for the list-sample shelf — the Live TV list label
+    without its trailing ' (N)' count."""
+    name = _COUNT_SUFFIX.sub("", clean_name(category or "")).strip()
+    if not name:
+        return "More channels"
+    return name if name.lower().startswith("from ") else f"From {name}"
+
+
+def _as_datetime(t) -> datetime.datetime | None:
+    if t is None or t == "":
+        return None
+    if isinstance(t, datetime.datetime):
+        return t
+    try:
+        return datetime.datetime.fromtimestamp(float(t))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _programme_times(start, end) -> str:
+    """'15:00 – 15:30 · 18 min left' (local time) or "" when unknown."""
+    a, b = _as_datetime(start), _as_datetime(end)
+    if a is None or b is None or b <= a:
+        return ""
+    now = datetime.datetime.now(b.tzinfo) if b.tzinfo else datetime.datetime.now()
+    left = max(0, round((b - now).total_seconds() / 60))
+    text = f"{a:%H:%M} – {b:%H:%M}"
+    return f"{text} · {left} min left" if a <= now < b else text
 
 
 def _tile_title(item) -> tuple[str, str | None]:
@@ -2757,32 +3303,73 @@ def _format_connections(connections) -> str | None:
 
 
 class _HScroll(QScrollArea):
-    """A horizontal scroller that responds to a vertical mouse wheel / trackpad."""
+    """A horizontal shelf. Only REAL horizontal input scrolls it — a tilt
+    wheel, a touchpad side-swipe, Shift + wheel; a plain vertical wheel is
+    ignored so it reaches the page (the dashboard must keep scrolling while
+    the pointer is over a shelf, and shelves cover most of it). Mouse-wheel
+    notches are eased by motion's SmoothScroll (see _h_scroller) before
+    they get here; this handles what it lets through (touchpad pixels)."""
 
     def wheelEvent(self, event) -> None:  # noqa: N802
-        delta = event.angleDelta().y() or event.angleDelta().x()
-        if delta:
-            bar = self.horizontalScrollBar()
+        px, ang = event.pixelDelta(), event.angleDelta()
+        dx, dy = (px.x(), px.y()) if not px.isNull() else (ang.x(), ang.y())
+        if dx and abs(dx) >= abs(dy):
+            delta = dx
+        elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            delta = dy or dx
+        else:
+            delta = 0
+        bar = self.horizontalScrollBar()
+        if delta and bar.maximum() > bar.minimum():
             bar.setValue(bar.value() - delta)
             event.accept()
         else:
-            super().wheelEvent(event)
+            event.ignore()  # -> the page scrolls
 
 
-def _h_scroller(height: int = _CARD_H + 46) -> tuple[QScrollArea, QHBoxLayout]:
-    scroll = _HScroll()
-    scroll.setObjectName("RowScroll")
+def _page_scroll(scroll: QScrollArea) -> QScrollArea:
+    """A vertical page scroller (#DashScroll): frameless, resizable content,
+    eased mouse-wheel notches (motion) and NOT a Tab stop of its own — a
+    focused scroll area draws nothing, so Tab seemed to do nothing (S10);
+    its cards still scroll into view when they take focus."""
+    scroll.setObjectName("DashScroll")
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    motion.install_smooth_scroll(scroll)
+    return scroll
+
+
+_ROW_PAD_Y = 2  # strip top/bottom margin inside a shelf
+
+
+def _h_scroller(
+    height: int = _CARD_H + 2 * _ROW_PAD_Y + 4, paddle_y: int | None = None
+) -> tuple[QScrollArea, QHBoxLayout]:
+    """A carousel shelf: no scrollbar (V6) — hover paddles + a right-edge
+    fade (widgets.attach_row_paddles), eased tilt / Shift-wheel scrolling
+    (motion), and never a Tab stop of its own (its cards are; S10).
+    ``paddle_y`` centres the paddles on the cards (viewport middle if None)."""
+    scroll = _HScroll()
+    scroll.setObjectName("RowScroll")
+    scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     scroll.setFixedHeight(height)
     inner = QWidget()
     inner.setObjectName("RowInner")
     strip = QHBoxLayout(inner)
-    strip.setContentsMargins(0, 2, 0, 2)
+    strip.setContentsMargins(0, _ROW_PAD_Y, 0, _ROW_PAD_Y)
     strip.setSpacing(14)
     scroll.setWidget(inner)
+    paddles = attach_row_paddles(scroll)
+    if paddle_y is not None:
+        paddles.set_center_y(paddle_y)
+    motion.install_smooth_scroll(
+        scroll, Qt.Orientation.Horizontal, duration_ms=260, step_px=_CARD_W // 2
+    )
     return scroll, strip
 
 
@@ -2797,14 +3384,22 @@ def _apply_fit(label: QLabel, pixmap: QPixmap, box: QSize) -> None:
     )
 
 
-def _clear_layout(layout) -> None:
-    # Park focus on the (non-focusable) container first: deleting a focused
-    # card makes Qt hand focus to the "next" one with TabFocusReason, which
-    # cascades through every rebuilt card and scrolls each into view.
-    host = layout.parentWidget()
+def _park_focus(host: QWidget | None, doomed=None) -> None:
+    """Park focus on the (non-focusable) container ``host`` before widgets
+    under it are deleted: deleting a focused card makes Qt hand focus to the
+    "next" one with TabFocusReason, which cascades through every rebuilt
+    card and scrolls each into view. ``doomed``: only park when the focus is
+    inside one of these widgets (a partial rebuild keeps the others)."""
     fw = QApplication.focusWidget()
-    if host is not None and fw is not None and host.isAncestorOf(fw):
-        host.setFocus(Qt.FocusReason.OtherFocusReason)
+    if host is None or fw is None or not host.isAncestorOf(fw):
+        return
+    if doomed is not None and not any(fw is w or w.isAncestorOf(fw) for w in doomed):
+        return
+    host.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
+def _clear_layout(layout) -> None:
+    _park_focus(layout.parentWidget())
     while layout.count():
         item = layout.takeAt(0)
         widget = item.widget()

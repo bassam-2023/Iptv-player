@@ -817,6 +817,22 @@ class PlayerController(QObject):
             pass
         return None
 
+    def video_format(self) -> tuple[float | None, bool]:
+        """(frames per second or None, HDR?) of the decoded video — feeds the
+        in-video quality badges. HDR = a PQ / HLG transfer curve."""
+        fps = None
+        for prop in ("container_fps", "estimated_vf_fps"):
+            try:
+                value = float(self._get_property(prop) or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+            if value > 1:
+                fps = value
+                break
+        params = self._get_property("video_params")
+        gamma = params.get("gamma") if isinstance(params, dict) else None
+        return fps, gamma in ("pq", "hlg")
+
     def seconds_behind_live(self) -> float | None:
         """Approximate seconds behind the live edge.
 

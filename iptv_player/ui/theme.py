@@ -7,8 +7,11 @@ set_accent() can swap the accent family (Settings > Appearance) and every rule
 follows. Widget files must reference tokens as ``theme.X`` at paint/build time
 — never colour literals, and never a token value captured at import.
 
-QSS can't do everything: soft drop-shadows use add_shadow(), the pulsing LIVE
-dot is LiveDot, the inset selection rail is draw_active_rail().
+QSS can't do everything: soft drop-shadows use add_shadow() (a cached,
+pre-blurred underlay widget — no QGraphicsEffect), the pulsing LIVE dot is
+LiveDot, the inset selection rail is draw_active_rail(). Motion helpers
+(smooth wheel scroll, eased bar scroll, page cross-fade) live in motion.py;
+shared composite widgets (EmptyState, carousel paddles) in widgets.py.
 
 Fonts: bundle Hanken Grotesk + JetBrains Mono .ttf files in
 iptv_player/resources/fonts/ and they load automatically; otherwise it falls
@@ -17,15 +20,21 @@ back to Segoe UI / Consolas so the app still looks right unbundled.
 
 from __future__ import annotations
 
+import math
 import os
+import tempfile
+from collections import OrderedDict
 
-from PySide6.QtCore import Qt, QEvent, QObject, QPropertyAnimation, QRectF
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QGraphicsBlurEffect,
     QGraphicsDropShadowEffect,
-    QGraphicsOpacityEffect,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
     QLabel,
+    QMenu,
     QProxyStyle,
     QPushButton,
     QWidget,
@@ -92,6 +101,17 @@ ACCENT_LINE = "rgba(124,108,255,102)"   # ~40% accent border
 ACCENT_HOVER = "rgba(124,108,255,60)"   # button hover fill
 ACCENT_PRESS = "rgba(124,108,255,110)"  # button pressed fill
 ACCENT_WASH = "rgba(124,108,255,20)"    # ~8% faint accent wash (in-progress rows)
+# Glass secondary buttons over artwork (hero / banner / detail): translucent
+# white that BRIGHTENS on hover — never an opaque slab (#SpotGlassBtn,
+# #HeroSecondary, #FeaturedDetailsBtn).
+GLASS       = "rgba(255,255,255,31)"    # ~12% idle glass fill
+GLASS_HOVER = "rgba(255,255,255,48)"    # ~19% hovered glass fill
+
+# Page layout keylines (px). Every sidebar page's content column starts at
+# PAGE_GUTTER from the sidebar and PAGE_TOP below the title bar, so switching
+# pages never makes the content's left edge jump (DESIGN.md "Spacing").
+PAGE_GUTTER = 40
+PAGE_TOP = 26
 
 # Gradients
 GRAD_HERO   = ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -144,15 +164,239 @@ def mono(size: int = 12, weight: QFont.Weight = QFont.Weight.Medium) -> QFont:
     return f
 
 
-def add_shadow(widget: QWidget, blur: int = 40, y: int = 14, alpha: int = 150) -> None:
+def qcolor(token: str) -> QColor:
+    """A colour token as a QColor — hex (``"#7C6CFF"``) or a QSS
+    ``"rgba(r,g,b,a)"`` token with 0-255 alpha (``ACCENT_LINE``, ``BORDER``…,
+    which ``QColor(str)`` can't parse). For painters that draw a token by
+    hand; read the token at paint time (``theme.qcolor(theme.ACCENT_LINE)``)
+    so set_accent() reaches it."""
+    if token.startswith("rgba("):
+        r, g, b, a = (int(float(x)) for x in token[5:-1].split(","))
+        return QColor(r, g, b, a)
+    return QColor(token)
+
+
+def add_shadow(
+    widget: QWidget, blur: int = 40, y: int = 14, alpha: int = 150,
+    radius: float = 14, color: str | None = None,
+) -> None:
     """Soft drop-shadow (QSS cannot do box-shadow). Call on cards / the hero /
-    the floating OSD bar after you create them."""
-    effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(blur)
-    effect.setXOffset(0)
-    effect.setYOffset(y)
-    effect.setColor(QColor(0, 0, 0, alpha))
-    widget.setGraphicsEffect(effect)
+    the floating OSD bar after you create them — before or after they have a
+    parent (e.g. before ``layout.addWidget``) both work.
+
+    ``radius`` should match the widget's QSS border-radius; ``color`` is the
+    shadow tint (default black) and ``alpha`` its strength (0-255). Calling it
+    again on the same widget just updates the parameters.
+
+    Painted by a ``_ShadowUnderlay``: a mouse-transparent sibling stacked
+    directly under ``widget`` in its parent, drawing a pre-blurred pixmap
+    (generated once per size and cached). It follows ``widget``'s move/resize,
+    show/hide, raise/lower and re-parenting. Unlike a
+    QGraphicsDropShadowEffect it never re-renders or re-blurs ``widget``'s
+    subtree when a child updates (clock, stats, spinner), so it is safe on
+    overlays above the GL video. Note: it draws in the parent, so a parent
+    that clips (or a page without room around the card) clips the shadow —
+    exactly like the old effect did."""
+    underlay = getattr(widget, "_theme_shadow", None)
+    try:
+        if underlay is not None and underlay._target is widget:
+            underlay.configure(blur, y, alpha, radius, color)
+            return
+    except RuntimeError:  # stale wrapper (its C++ side was deleted)
+        pass
+    widget._theme_shadow = _ShadowUnderlay(widget, blur, y, alpha, radius, color)
+
+
+# Pre-blurred shadow templates, keyed by (shape w, shape h, radius, blur,
+# rgba, dpr) in logical px. Bounded LRU: a handful of card sizes in practice.
+_SHADOW_TEMPLATES: OrderedDict = OrderedDict()
+_SHADOW_TEMPLATE_MAX = 32
+# QGraphicsBlurEffect radius that reproduces QGraphicsDropShadowEffect's
+# falloff for the same nominal "blur" (measured: profiles match within a
+# couple of alpha levels at blur 20/40/60, and fade out inside the margin).
+_BLUR_TO_SHADOW = 0.4
+
+
+def _shadow_template(w: int, h: int, radius: float, blur: int, rgba: int, dpr: float) -> QImage:
+    """The blurred shadow of a ``w`` x ``h`` rounded rect, padded by ``blur``
+    on every side, as a device-pixel QImage (no DPR set). Uses Qt's own blur
+    (QGraphicsBlurEffect via a throw-away scene) so it matches the soft look
+    of the QGraphicsDropShadowEffect it replaces."""
+    key = (w, h, radius, blur, rgba, dpr)
+    img = _SHADOW_TEMPLATES.get(key)
+    if img is not None:
+        _SHADOW_TEMPLATES.move_to_end(key)
+        return img
+    pw = max(1, round((w + 2 * blur) * dpr))
+    ph = max(1, round((h + 2 * blur) * dpr))
+    src = QImage(pw, ph, QImage.Format.Format_ARGB32_Premultiplied)
+    src.fill(0)
+    p = QPainter(src)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor.fromRgba(rgba))
+    r = min(radius, w / 2, h / 2) * dpr
+    p.drawRoundedRect(QRectF(blur * dpr, blur * dpr, w * dpr, h * dpr), r, r)
+    p.end()
+    if blur > 0:
+        scene = QGraphicsScene()
+        item = QGraphicsPixmapItem(QPixmap.fromImage(src))
+        effect = QGraphicsBlurEffect()
+        effect.setBlurRadius(blur * dpr * _BLUR_TO_SHADOW)
+        item.setGraphicsEffect(effect)
+        scene.addItem(item)
+        img = QImage(pw, ph, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        scene.render(p, QRectF(0, 0, pw, ph), QRectF(0, 0, pw, ph))
+        p.end()
+    else:
+        img = src
+    _SHADOW_TEMPLATES[key] = img
+    while len(_SHADOW_TEMPLATES) > _SHADOW_TEMPLATE_MAX:
+        _SHADOW_TEMPLATES.popitem(last=False)
+    return img
+
+
+def _nine_slices(src: int, dst: int) -> list[tuple[int, int, int, int]]:
+    """(src_pos, src_len, dst_pos, dst_len) runs that stretch the 1px middle
+    line of a ``src``-long template to ``dst`` (dst >= src)."""
+    if dst <= src:
+        return [(0, src, 0, src)]
+    mid = src // 2
+    tail = src - mid - 1
+    return [(0, mid, 0, mid), (mid, 1, mid, dst - mid - tail), (mid + 1, tail, dst - tail, tail)]
+
+
+def _shadow_pixmap(w: int, h: int, radius: float, blur: int, rgba: int, dpr: float) -> QPixmap:
+    """The full shadow for a ``w`` x ``h`` card (logical px, padded by
+    ``blur``), composed from a size-capped template: past ``2*(radius+blur)``
+    a rounded rect's shadow is a pure straight edge, so the template's middle
+    row/column is stretched (nine-slice) — resizing a long OSD bar never
+    re-blurs."""
+    core = 2 * math.ceil(radius + blur) + 2
+    tw, th = min(w, core), min(h, core)
+    tpl = _shadow_template(tw, th, radius, blur, rgba, dpr)
+    ow = max(1, round((w + 2 * blur) * dpr))
+    oh = max(1, round((h + 2 * blur) * dpr))
+    if (tpl.width(), tpl.height()) == (ow, oh):
+        out = tpl
+    else:
+        out = QImage(ow, oh, QImage.Format.Format_ARGB32_Premultiplied)
+        out.fill(0)
+        p = QPainter(out)
+        for sx, sw, dx, dw in _nine_slices(tpl.width(), ow):
+            for sy, sh, dy, dh in _nine_slices(tpl.height(), oh):
+                p.drawImage(QRect(dx, dy, dw, dh), tpl, QRect(sx, sy, sw, sh))
+        p.end()
+    pm = QPixmap.fromImage(out)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
+class _ShadowUnderlay(QWidget):
+    """The widget behind add_shadow(): a sibling of the target, stacked just
+    under it, painting a cached pre-blurred pixmap. Mouse-transparent, never
+    focusable, not part of any layout. Tracks the target through an event
+    filter (Move/Resize/Show/Hide/ParentChange/ZOrderChange) and dies with
+    it. While the target has no parent (or is a window) the underlay is
+    parked, hidden, as the target's own child."""
+
+    def __init__(self, target: QWidget, blur: int, y: int, alpha: int,
+                 radius: float, color: str | None) -> None:
+        super().__init__(target)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.hide()
+        self._target = target
+        self._pix: QPixmap | None = None
+        self._pix_key: tuple | None = None
+        self.configure(blur, y, alpha, radius, color)
+        target.installEventFilter(self)
+        target.destroyed.connect(self.deleteLater)
+        self._attach()
+
+    def configure(self, blur: int, y: int, alpha: int, radius: float, color: str | None) -> None:
+        c = QColor(color) if color else QColor(0, 0, 0)
+        c.setAlpha(max(0, min(255, int(alpha))))
+        self._blur = max(0, int(round(blur)))
+        self._y = int(round(y))
+        self._radius = max(0.0, float(radius))
+        self._rgba = c.rgba()
+        self._pix_key = None
+        self._sync_geometry()
+        self.update()
+
+    # -- tracking ------------------------------------------------------- #
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        op = _SHADOW_EVENTS.get(event.type())
+        if op is not None and obj is self._target:
+            op(self)
+        return False
+
+    def _host(self) -> QWidget | None:
+        t = self._target
+        return None if t.isWindow() else t.parentWidget()
+
+    def _attach(self) -> None:
+        """(Re)parent next to the target and restack; park when parentless."""
+        host = self._host()
+        if host is None:
+            if self.parentWidget() is not self._target:
+                self.setParent(self._target)
+            self.hide()
+            return
+        if self.parentWidget() is not host:
+            self.setParent(host)  # setParent() hides; visibility synced below
+        self.stackUnder(self._target)
+        self._sync_geometry()
+        self.setVisible(self._target.isVisible())
+
+    def _restack(self) -> None:
+        if self.parentWidget() is self._host() is not None:
+            self.stackUnder(self._target)
+
+    def _on_show(self) -> None:
+        if self.parentWidget() is self._host() is not None:
+            self._sync_geometry()
+            self.stackUnder(self._target)
+            self.show()
+
+    def _on_hide(self) -> None:
+        if self.parentWidget() is not self._target:
+            self.hide()
+
+    def _sync_geometry(self) -> None:
+        if self.parentWidget() is self._target:
+            return
+        g = self._target.geometry()
+        m = self._blur
+        self.setGeometry(g.x() - m, g.y() - m + self._y, g.width() + 2 * m, g.height() + 2 * m)
+
+    # -- painting ------------------------------------------------------- #
+    def paintEvent(self, event) -> None:  # noqa: N802
+        m = self._blur
+        w, h = self.width() - 2 * m, self.height() - 2 * m
+        if w <= 0 or h <= 0:
+            return
+        dpr = self.devicePixelRatioF() or 1.0
+        key = (w, h, dpr)
+        if key != self._pix_key or self._pix is None:
+            self._pix = _shadow_pixmap(w, h, self._radius, m, self._rgba, dpr)
+            self._pix_key = key
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._pix)
+        p.end()
+
+
+_SHADOW_EVENTS = {
+    QEvent.Type.Move: _ShadowUnderlay._sync_geometry,
+    QEvent.Type.Resize: _ShadowUnderlay._sync_geometry,
+    QEvent.Type.Show: _ShadowUnderlay._on_show,
+    QEvent.Type.Hide: _ShadowUnderlay._on_hide,
+    QEvent.Type.ParentChange: _ShadowUnderlay._attach,
+    QEvent.Type.ZOrderChange: _ShadowUnderlay._restack,
+}
 
 
 def add_glow(widget: QWidget, color: str, blur: int = 10, alpha: int = 200) -> None:
@@ -186,31 +430,62 @@ def track(widget_or_font: QWidget | QFont, px: float) -> QFont:
 
 class LiveDot(QWidget):
     """A small filled circle that pulses opacity on a loop — the design's
-    ``@keyframes livepulse`` (2s, opacity 1 -> .35 -> 1), used only on the
-    LIVE indicators the design itself marks with that animation (the
+    ``@keyframes livepulse`` (1.6s, opacity 1 -> .35 -> 1, eased), used only
+    on the LIVE indicators the design itself marks with that animation (the
     Spotlight hero's eyebrow pill and the player's now-playing card) — most
     other LIVE chips (carousel tiles, search rows) are static in the design
-    too, so don't wire this in everywhere a dot appears."""
+    too, so don't wire this in everywhere a dot appears.
+
+    Cheap by construction: the dot paints its own alpha from a time phase
+    and repaints only its own few pixels at ~20 fps (a slow pulse needs no
+    more) — no QGraphicsOpacityEffect, which re-rendered the whole parent
+    card (and, over the video, the window) on every animation tick. The
+    timer runs only while the dot is visible (Qt sends hide events to
+    children when an ancestor hides)."""
+
+    _PERIOD_MS = 1600
+    _TICK_MS = 50
+    _LOW = 0.35  # opacity at the bottom of the pulse
 
     def __init__(self, color: str = LIVE, size: int = 6, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._color = color
+        self._color = QColor(color)
         self.setFixedSize(size, size)
-        effect = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(effect)
-        self._anim = QPropertyAnimation(effect, b"opacity", self)
-        self._anim.setDuration(1600)
-        self._anim.setStartValue(1.0)
-        self._anim.setKeyValueAt(0.5, 0.35)
-        self._anim.setEndValue(1.0)
-        self._anim.setLoopCount(-1)
-        self._anim.start()
+        self._alpha = self._color.alpha()
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._timer = QTimer(self)
+        self._timer.setInterval(self._TICK_MS)
+        self._timer.timeout.connect(self._tick)
+
+    def _phase_alpha(self) -> int:
+        """Current alpha: a cosine ease between 1 and _LOW over the period."""
+        t = (self._clock.elapsed() % self._PERIOD_MS) / self._PERIOD_MS
+        k = 0.5 + 0.5 * math.cos(2.0 * math.pi * t)  # 1 -> 0 -> 1
+        return round(self._color.alpha() * (self._LOW + (1.0 - self._LOW) * k))
+
+    def _tick(self) -> None:
+        a = self._phase_alpha()
+        if a != self._alpha:
+            self._alpha = a
+            self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._alpha = self._phase_alpha()
+        self._timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(self._color))
+        c = QColor(self._color)
+        c.setAlpha(self._alpha)
+        p.setBrush(c)
         p.drawEllipse(self.rect())
         p.end()
 
@@ -254,6 +529,37 @@ def draw_active_rail(painter: QPainter, rect, color: str | None = None, width: i
 # --------------------------------------------------------------------------- #
 #  Global stylesheet (objectNames match the existing UI — true drop-in)
 # --------------------------------------------------------------------------- #
+def _ui_asset_dir() -> str:
+    return os.path.join(tempfile.gettempdir(), "IPTVPlayer-ui")
+
+
+def _ui_asset(name: str) -> str:
+    """Path (forward slashes, for QSS ``url()``) of a generated UI image —
+    see ``_write_ui_assets``. Missing until a QApplication exists."""
+    return os.path.join(_ui_asset_dir(), f"{name}-{ACCENT_KEY}.png").replace("\\", "/")
+
+
+def _write_ui_assets() -> None:
+    """Render the few images QSS can only take as files (menu check mark,
+    submenu chevron) from the SVG icon set, tinted for the current accent."""
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.instance() is None:
+        return
+    from . import svg_icons  # local: svg_icons -> QtSvg, keep theme import-light
+
+    try:
+        os.makedirs(_ui_asset_dir(), exist_ok=True)
+        for name, kind, color in (("check", "check_mark", ACCENT_HI), ("chevron", "chevron", TEXT_DIM)):
+            path = _ui_asset(name)
+            if not os.path.exists(path):
+                pm = svg_icons.render(kind, color, 32, 1.0, stroke=2.6)
+                if pm is not None:
+                    pm.save(path, "PNG")
+    except OSError:
+        pass  # cosmetic only: menus fall back to Qt's default indicator
+
+
 def _build_stylesheet() -> str:
     """The global QSS, rebuilt from the *current* tokens (so set_accent()
     can re-theme before widgets are built)."""
@@ -284,8 +590,8 @@ QListWidget::item:selected {{
     border-radius: 0;
 }}
 QPushButton#BrowserCatBtn {{
-    color: {TEXT_HI}; background: transparent; border: none; text-align: left;
-    font-size: 17px; font-weight: 700; padding: 4px 2px; min-width: 0; border-radius: 8px;
+    color: {TEXT_HI}; background: transparent; border: 1px solid transparent; text-align: left;
+    font-size: 17px; font-weight: 700; padding: 3px 1px; min-width: 0; border-radius: 8px;
 }}
 QPushButton#BrowserCatBtn:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; }}
 #BrowserCatCaret {{ color: {TEXT_DIM}; background: transparent; }}
@@ -313,19 +619,45 @@ QScrollBar::handle:horizontal:hover {{ background: {ACCENT_LINE}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
 
-/* Menus */
+/* Menus — a rounded glass card (frameless + translucent via
+   _TabFocusStyle.polish, so the radius isn't drawn on a square window). */
 QMenu {{
-    background: {CARD}; border: 1px solid {BORDER};
-    border-radius: 10px; padding: 6px;
+    background: transparent; color: {TEXT};
+    border: 1px solid transparent;  /* the card itself is painted by _MenuCardPainter */
+    border-radius: 14px; padding: 7px;
+    font-size: 13px; font-weight: 500;
 }}
-QMenu::item {{ padding: 7px 22px; border-radius: 7px; }}
-QMenu::item:selected {{ background: {ACCENT_FILL}; color: {TEXT_HI}; }}
-QMenu::item:disabled {{ color: {TEXT_DISABLED}; }}
-QMenu::separator {{ height: 1px; background: {HAIRLINE}; margin: 5px 8px; }}
+QMenu::item {{
+    padding: 9px 30px 9px 12px; border-radius: 9px;
+    border: 1px solid transparent; margin: 1px 0;
+}}
+QMenu::item:selected {{ background: {ACCENT_FILL}; border-color: {ACCENT_LINE}; color: {TEXT_HI}; }}
+QMenu::item:checked {{ color: {TEXT_HI}; font-weight: 600; background: {ACCENT_WASH}; }}
+QMenu::item:checked:selected {{ background: {ACCENT_FILL}; }}
+QMenu::item:disabled {{ color: {TEXT_DISABLED}; background: transparent; border-color: transparent; }}
+QMenu::icon {{ padding-left: 10px; }}
+QMenu::indicator {{ width: 16px; height: 16px; padding-left: 8px; }}
+QMenu::indicator:checked {{ image: url({_ui_asset("check")}); }}
+QMenu::indicator:unchecked {{ image: none; }}
+QMenu::right-arrow {{ image: url({_ui_asset("chevron")}); width: 14px; height: 14px; padding-right: 8px; }}
+QMenu::separator {{ height: 1px; background: {HAIRLINE}; margin: 6px 10px; }}
+QMenu::scroller {{ height: 14px; background: transparent; }}
+/* Header row (QWidgetAction) naming what the menu acts on. */
+#MenuHeader {{ background: transparent; }}
+#MenuHeaderTitle {{ color: {TEXT_HI}; font-size: 13px; font-weight: 700; background: transparent; }}
+#MenuHeaderSub {{ color: {TEXT_DIM}; font-size: 11px; background: transparent; }}
+#MenuHeaderNum {{
+    color: {TEXT_HI}; background: {CARD}; border: 1px solid rgba(255,255,255,30);
+    border-radius: 8px; padding: 4px 7px;
+}}
 
+/* Tooltips — a rounded card like the menus: _TabFocusStyle.polish makes the
+   QTipLabel window frameless + translucent and _TipCardPainter paints the
+   CARD fill + ACCENT_LINE hairline (radius 8) under the text; the QSS only
+   keeps the box metrics + text colour. */
 QToolTip {{
-    background: {CARD}; color: {TEXT_HI};
-    border: 1px solid {ACCENT_LINE}; border-radius: 8px; padding: 6px 9px;
+    background: transparent; color: {TEXT_HI};
+    border: 1px solid transparent; border-radius: 8px; padding: 6px 9px;
 }}
 
 /* Dialogs + message boxes */
@@ -456,8 +788,10 @@ QPushButton#GenreChip {{
     color: {TEXT_SOFT}; background: {CARD}; border: 1px solid {BORDER};
     border-radius: 9px; padding: 7px 15px; font-size: 12.5px; font-weight: 600; min-width: 0;
 }}
-QPushButton#GenreChip:hover {{ color: {TEXT_HI}; border-color: {ACCENT_LINE}; }}
+QPushButton#GenreChip:hover {{ color: {TEXT_HI}; background: {RAISED}; border-color: {BORDER_STRONG}; }}
+/* Selected chip/tab look (shared with #SeasonTab): solid ACCENT_HI pill. */
 QPushButton#GenreChip:checked {{ color: {APP_BG}; background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
+QPushButton#GenreChip:checked:hover {{ background: {_mix(WHITE, ACCENT_HI, 0.16)}; border-color: {_mix(WHITE, ACCENT_HI, 0.16)}; }}
 #ChipScroll {{ background: transparent; border: none; }}
 #LibraryCount {{ color: {TEXT_DIM}; font-size: 13px; font-weight: 500; }}
 /* Library search box (Movies/Series header, right of the title) — same
@@ -472,7 +806,7 @@ QLineEdit#LibrarySearch:focus {{ border: 1px solid {ACCENT}; }}
 #DetailBackdrop {{ background: transparent; border: none; }}
 #DetailPoster {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
 #DetailTitle {{ color: {TEXT_HI}; font-size: 44px; font-weight: 800; letter-spacing: -1.2px; }}
-#DetailSectionTitle {{ color: {TEXT_HI}; font-size: 15px; font-weight: 700; }}
+#DetailSectionTitle {{ color: {TEXT_HI}; font-size: 18px; font-weight: 700; }}
 #LibraryTitle {{ color: {TEXT_HI}; font-size: 20px; font-weight: 800; }}
 /* Meta-row segments (hero banner + movie/series detail): the design mixes
    plain-text and mono-numeric spans with different colours inline in one
@@ -507,18 +841,21 @@ QLineEdit#LibrarySearch:focus {{ border: 1px solid {ACCENT}; }}
 #EpisodePlot {{ color: {TEXT_SOFT}; font-size: 12.5px; }}
 /* Flat per-episode download icon button (right side of an #EpisodeRow). */
 QPushButton#EpisodeDownloadBtn {{
-    background: transparent; border: none; border-radius: 8px;
-    min-width: 0; padding: 0;
+    background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0;
+    /* 32 content + 1px border = the 34x34 box set in code (QSS min/max beat
+       setFixedSize, and a bare min-width:0 let the layout squeeze it). */
+    min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px;
 }}
 QPushButton#EpisodeDownloadBtn:hover {{ background: {WHITE_HOVER}; }}
 QPushButton#SeasonTab {{
     color: {TEXT_DIM}; background: transparent; border: 1px solid transparent;
     border-radius: 9px; padding: 8px 16px; font-size: 13px; font-weight: 600; min-width: 0;
 }}
-QPushButton#SeasonTab:hover {{ color: {TEXT_HI}; border-color: {ACCENT_LINE}; }}
+QPushButton#SeasonTab:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; border-color: transparent; }}
 QPushButton#SeasonTab:checked {{
-    color: {TEXT_HI}; background: {ACCENT_FILL}; border-color: {ACCENT_LINE};
+    color: {APP_BG}; background: {ACCENT_HI}; border-color: {ACCENT_HI};
 }}
+QPushButton#SeasonTab:checked:hover {{ background: {_mix(WHITE, ACCENT_HI, 0.16)}; border-color: {_mix(WHITE, ACCENT_HI, 0.16)}; }}
 
 /* ====================================================================== */
 /*  Sidebar                                                               */
@@ -539,6 +876,7 @@ QPushButton#NavButton:checked {{
     background: {ACCENT_FILL}; color: {TEXT_HI}; font-weight: 700;
     border-left: 3px solid transparent;
 }}
+QPushButton#NavButton:checked:hover {{ background: {ACCENT_HOVER}; }}
 QPushButton#NavButton:disabled {{ color: {TEXT_DISABLED}; }}
 /* NavButton's checked-state rail is now painted by draw_active_rail() (the
    design's floating inset bar, not a full-bleed border) — the border-left
@@ -551,8 +889,8 @@ QLabel#SoonBadge {{
     font-size: 9px; font-weight: 800; letter-spacing: 1px; padding: 1px 6px;
 }}
 QPushButton#SidebarCollapse {{
-    color: {TEXT_DIM}; background: transparent; border: none;
-    font-size: 16px; min-width: 0; padding: 4px 6px;
+    color: {TEXT_DIM}; background: transparent; border: 1px solid transparent;
+    font-size: 16px; min-width: 0; padding: 3px 5px;
 }}
 QPushButton#SidebarCollapse:hover {{ color: {TEXT_HI}; }}
 /* Version label pinned at the very bottom of the sidebar (design: mono
@@ -582,13 +920,15 @@ QPushButton#HeaderIconBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAI
 /* Primary violet-gradient CTA (hero/login/detail Play-Resume buttons) */
 QPushButton#HeroResume {{
     color: {WHITE}; background: {GRAD_ACCENT};
-    border: none; border-radius: 12px;
-    padding: 14px 30px; font-size: 15px; font-weight: 700;
+    /* transparent 1px ring reserved for the white keyboard-focus border
+       (padding is 1px less, so the box is the same size as border:none) */
+    border: 1px solid transparent; border-radius: 12px;
+    padding: 13px 29px; font-size: 15px; font-weight: 700;
 }}
 QPushButton#HeroResume:hover {{ background: {GRAD_ACCENT_HOVER}; }}
 QPushButton#HeroResume:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
-QPushButton#HeroResume[size="detail"] {{ padding: 13px 30px; }}
-QPushButton#HeroResume[size="series"] {{ padding: 12px 26px; }}
+QPushButton#HeroResume[variant="detail"] {{ padding: 12px 29px; }}
+QPushButton#HeroResume[variant="series"] {{ padding: 11px 25px; }}
 
 /* Add-playlist card */
 #AddCardNew {{ background: transparent; border: 2px dashed {ACCENT_LINE}; border-radius: 14px; }}
@@ -775,28 +1115,29 @@ QProgressBar#HeroProgress {{
 }}
 QProgressBar#HeroProgress::chunk {{ background: {GRAD_ACCENT}; border-radius: 2px; }}
 QPushButton#WatchBtn {{
-    color: {APP_BG}; background: {TEXT_HI};
-    border: none; border-radius: 11px;
-    padding: 11px 24px; font-size: 14px; font-weight: 700;
+    color: {WHITE}; background: {GRAD_ACCENT};
+    border: 1px solid rgba(255,255,255,46); border-radius: 12px;
+    padding: 11px 26px; font-size: 14px; font-weight: 700;
 }}
-QPushButton#WatchBtn:hover {{ background: {WHITE}; }}
+QPushButton#WatchBtn:hover {{ background: {GRAD_ACCENT_HOVER}; }}
+QPushButton#WatchBtn:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
 /* Movie/Series *detail*-page secondary buttons (Trailer / My List) — the
    featured-banner "Details" button is a distinct, slightly-smaller family
    (#FeaturedDetailsBtn below), not this one. */
 QPushButton#HeroSecondary {{
-    color: {TEXT_HI}; background: {BORDER_STRONG};
+    color: {TEXT_HI}; background: {GLASS};
     border: 1px solid rgba(255,255,255,41); border-radius: 12px;
     padding: 13px 22px; font-size: 14px; font-weight: 600;
 }}
-QPushButton#HeroSecondary:hover {{
-    border-color: {ACCENT_LINE}; background: {RAISED};
-}}
 QPushButton#FeaturedDetailsBtn {{
-    color: {WHITE}; background: rgba(255,255,255,31);
+    color: {WHITE}; background: {GLASS};
     border: 1px solid rgba(255,255,255,51); border-radius: 11px;
     padding: 11px 20px; font-size: 13px; font-weight: 600;
 }}
-QPushButton#FeaturedDetailsBtn:hover {{ border-color: {ACCENT_LINE}; background: {RAISED}; }}
+/* Glass over artwork lifts (brighter glass) on hover — never an opaque slab. */
+QPushButton#HeroSecondary:hover, QPushButton#FeaturedDetailsBtn:hover {{
+    background: {GLASS_HOVER}; border-color: {ACCENT_LINE};
+}}
 
 /* ====================================================================== */
 /*  Spotlight cinematic hero (paintEvent draws the art; QSS = chrome)      */
@@ -820,18 +1161,19 @@ QPushButton#FeaturedDetailsBtn:hover {{ border-color: {ACCENT_LINE}; background:
     background: rgba(255,255,255,12); border: 1px solid {BORDER}; border-radius: 12px;
 }}
 QPushButton#SpotWatch {{
-    color: {APP_BG}; background: {WHITE}; border: none; border-radius: 11px;
-    padding: 13px 28px; font-size: 15px; font-weight: 700;
+    color: {WHITE}; background: {GRAD_ACCENT};
+    border: 1px solid rgba(255,255,255,46); border-radius: 12px;
+    padding: 13px 30px; font-size: 15px; font-weight: 700;
 }}
-QPushButton#SpotWatch:hover {{ background: {TEXT_HI}; }}
-QPushButton#SpotWatch:pressed {{ background: {TEXT}; }}
+QPushButton#SpotWatch:hover {{ background: {GRAD_ACCENT_HOVER}; }}
+QPushButton#SpotWatch:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
 QPushButton#SpotGlassBtn {{
-    color: {TEXT_HI}; background: rgba(255,255,255,31);
+    color: {TEXT_HI}; background: {GLASS};
     border: 1px solid rgba(255,255,255,51); border-radius: 11px;
     padding: 13px 22px; font-size: 14px; font-weight: 600; min-width: 0;
 }}
 QPushButton#SpotGlassBtn:hover {{
-    background: rgba(255,255,255,48); border-color: {ACCENT_LINE};
+    background: {GLASS_HOVER}; border-color: {ACCENT_LINE};
 }}
 
 /* Compact "Your playlists" cards (bottom of Spotlight home) */
@@ -887,8 +1229,8 @@ QLabel#ZapBanner {{
 }}
 #ReconnectText {{ color: {TEXT_HI}; font-size: 18px; }}
 QPushButton#ReconnectRetry {{
-    color: {WHITE}; background: {GRAD_ACCENT}; border: none;
-    border-radius: 9px; padding: 9px 20px; font-size: 14px; font-weight: 700;
+    color: {WHITE}; background: {GRAD_ACCENT}; border: 1px solid transparent;
+    border-radius: 9px; padding: 8px 19px; font-size: 14px; font-weight: 700;
 }}
 QPushButton#ReconnectRetry:hover {{ background: {GRAD_ACCENT_HOVER}; }}
 QPushButton#ReconnectRetry:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
@@ -906,14 +1248,14 @@ QFrame#NetBanner {{
 }}
 #NetBannerText {{ color: {DANGER_HI}; font-size: 13px; font-weight: 600; }}
 QPushButton#NetBannerRetry {{
-    color: {WHITE}; background: {GRAD_ACCENT}; border: none;
-    border-radius: 8px; padding: 6px 18px; font-size: 13px; font-weight: 700;
+    color: {WHITE}; background: {GRAD_ACCENT}; border: 1px solid transparent;
+    border-radius: 8px; padding: 5px 17px; font-size: 13px; font-weight: 700;
 }}
 QPushButton#NetBannerRetry:hover {{ background: {GRAD_ACCENT_HOVER}; }}
 QPushButton#NetBannerRetry:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
 QPushButton#NetBannerClose {{
-    color: {TEXT_DIM}; background: transparent; border: none; border-radius: 8px;
-    font-size: 14px; padding: 4px 8px; min-width: 0;
+    color: {TEXT_DIM}; background: transparent; border: 1px solid transparent; border-radius: 8px;
+    font-size: 14px; padding: 3px 7px; min-width: 0;
 }}
 QPushButton#NetBannerClose:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; }}
 QPushButton#NetBannerClose:pressed {{ background: {BORDER_STRONG}; }}
@@ -944,14 +1286,14 @@ QWidget#OsdBar {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
         stop:0 {_rgba(SURFACE, 184)}, stop:1 {_rgba(APP_BG, 230)});
     border: 1px solid {BORDER_STRONG};
-    border-radius: 16px;
+    border-radius: 20px;
 }}
 QLabel {{ color: {OSD_TEXT}; background: transparent; }}
 QLabel#DelayLabel {{ color: {DELAY_TINT}; }}
 QLabel#OsdChannelLabel {{ font-weight: 600; }}
 QPushButton {{
-    color: {OSD_TEXT}; background: {BORDER};
-    border: 1px solid rgba(255,255,255,36); border-radius: 11px;
+    color: {OSD_TEXT}; background: transparent;
+    border: 1px solid transparent; border-radius: 12px;
     /* Icon buttons are exactly 38px (ctlBtn). QSS min/max sizes beat
        setFixedSize() and are content-box (padding + 1px border outside), so
        pin both ends here: the app sheet's min-width alone made these ~60px
@@ -960,26 +1302,22 @@ QPushButton {{
     padding: 0;
     min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;
 }}
-QPushButton:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HI}; color: {WHITE}; }}
+QPushButton:hover {{ background: rgba(255,255,255,26); border-color: rgba(255,255,255,30); color: {WHITE}; }}
 QPushButton:pressed {{ background: {ACCENT_PRESS}; border-color: {ACCENT_HI}; }}
 QPushButton:checked {{
     background: {GRAD_ACCENT}; border-color: {ACCENT_HI}; color: {WHITE};
 }}
 QPushButton:checked:hover {{ background: {GRAD_ACCENT_HOVER}; }}
 QPushButton:checked:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
-QPushButton#OsdPrimary {{
-    background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 13px;
+/* Play/pause: the design's solid white disc with a dark glyph. */
+QPushButton#OsdPrimary, QPushButton#OsdPrimary[playing="true"] {{
+    background: {TEXT_HI}; border: 1px solid {WHITE}; border-radius: 22px;
     min-width: 42px; max-width: 42px; min-height: 42px; max-height: 42px;
 }}
-QPushButton#OsdPrimary:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HI}; }}
-QPushButton#OsdPrimary:pressed {{ background: {ACCENT_PRESS}; }}
-QPushButton#OsdPrimary[playing="true"] {{
-    background: {GRAD_ACCENT}; border-color: {ACCENT_HI};
-}}
-QPushButton#OsdPrimary[playing="true"]:hover {{ background: {GRAD_ACCENT_HOVER}; }}
-QPushButton#OsdPrimary[playing="true"]:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
+QPushButton#OsdPrimary:hover, QPushButton#OsdPrimary[playing="true"]:hover {{ background: {WHITE}; border-color: {ACCENT_HI}; }}
+QPushButton#OsdPrimary:pressed, QPushButton#OsdPrimary[playing="true"]:pressed {{ background: {TEXT}; }}
 QPushButton#OsdLowLat {{
-    border-radius: 10px; padding: 8px 13px;
+    border: 1px solid rgba(255,255,255,36); border-radius: 16px; padding: 7px 15px;
     min-width: 0; max-width: 1000px; min-height: 0; max-height: 1000px;
     color: {TEXT}; font-size: 12px; font-weight: 600;
 }}
@@ -992,10 +1330,13 @@ QLabel#OsdResLabel {{ color: {TEXT_DIM}; }}
    border/padding entirely. Still a real QPushButton (keeps the mute toggle
    click target), just flattened to match. */
 QPushButton#OsdVolumeBtn {{
-    background: transparent; border: none; padding: 0;
+    background: transparent; border: none; padding: 0; border-radius: 13px;
     min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;
 }}
-QPushButton#OsdVolumeBtn:hover, QPushButton#OsdVolumeBtn:pressed {{ background: transparent; border: none; }}
+/* ...but it is still the mute toggle, so it answers the pointer with a soft
+   disc (repaints only on hover/press, never per video frame). */
+QPushButton#OsdVolumeBtn:hover {{ background: rgba(255,255,255,26); border: none; }}
+QPushButton#OsdVolumeBtn:pressed {{ background: {ACCENT_PRESS}; border: none; }}
 /* The slider WIDGET itself must be transparent, and ::add-page (the groove
    portion right of the handle) must be styled explicitly — once ::groove is
    styled, an unstyled add-page renders as an opaque black bar after the
@@ -1003,6 +1344,11 @@ QPushButton#OsdVolumeBtn:hover, QPushButton#OsdVolumeBtn:pressed {{ background: 
 QSlider {{ background: transparent; border: none; }}
 QSlider::groove:horizontal {{ height: 4px; background: rgba(255,255,255,46); border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 12px; margin: -4px 0; border-radius: 6px; background: {WHITE}; }}
+/* Hover / drag: an accent ring INSIDE the same 12px disc (border + smaller
+   content box), so the handle never changes size and the value->pixel
+   mapping never shifts under the pointer. */
+QSlider::handle:horizontal:hover {{ width: 8px; border: 2px solid {ACCENT_HI}; background: {WHITE}; }}
+QSlider::handle:horizontal:pressed {{ width: 8px; border: 2px solid {WHITE}; background: {ACCENT_HI}; }}
 QSlider::sub-page:horizontal {{ background: {OSD_TEXT}; border-radius: 2px; }}
 QSlider::add-page:horizontal {{ background: transparent; border-radius: 2px; }}
 /* VOD seek timeline: slightly taller than the volume track, violet fill —
@@ -1014,6 +1360,8 @@ QSlider#SeekSlider::groove:horizontal {{
 QSlider#SeekSlider::handle:horizontal {{
     width: 13px; margin: -4px 0; border-radius: 6px; background: {WHITE};
 }}
+QSlider#SeekSlider::handle:horizontal:hover {{ width: 9px; border: 2px solid {ACCENT_HI}; background: {WHITE}; }}
+QSlider#SeekSlider::handle:horizontal:pressed {{ width: 9px; border: 2px solid {WHITE}; background: {ACCENT_HI}; }}
 QSlider#SeekSlider::sub-page:horizontal {{ background: {GRAD_ACCENT}; border-radius: 2px; }}
 QSlider#SeekSlider::groove:horizontal:disabled {{ background: rgba(255,255,255,22); }}
 QSlider#SeekSlider::handle:horizontal:disabled {{ background: transparent; }}
@@ -1088,6 +1436,7 @@ def set_accent(key: str) -> str:
                  f"stop:0 {_mix(ACCENT, '#13142A', 0.085)}, "
                  f"stop:0.55 {_mix(ACCENT, '#13142A', 0.02)}, stop:1 #121420)")
     ACCENT_KEY = key
+    _write_ui_assets()
     STYLESHEET = _build_stylesheet()
     OSD_STYLE = _build_osd_style()
     return key
@@ -1171,10 +1520,21 @@ def _qss_home() -> str:
 }}
 #TileCaption {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
 
-/* ---- empty states ---- */
+/* ---- empty states (widgets.EmptyState; the dashed card only paints on a
+   styled frame — EmptyState(framed=True) or a legacy QFrame#EmptyState) ---- */
 #EmptyState {{ background: {SURFACE}; border: 1px dashed {BORDER_STRONG}; border-radius: 14px; }}
-#EmptyIcon {{ background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 11px; }}
+#EmptyIcon {{ background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 14px; }}
 #EmptyTitle, #EmptyHint {{ background: transparent; }}
+
+/* ---- carousels: in-tile second line + hover paddles (widgets.attach_row_paddles) ---- */
+#TileMeta {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 500; background: transparent; }}
+QPushButton#RowPaddle {{
+    background: {_rgba(RAISED, 235)}; border: 1px solid {BORDER_STRONG};
+    border-radius: 18px; padding: 0;
+    min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; /* 36px disc */
+}}
+QPushButton#RowPaddle:hover {{ background: {_rgba(_mix(WHITE, RAISED, 0.10), 245)}; border-color: rgba(255,255,255,46); }}
+QPushButton#RowPaddle:pressed {{ background: {ACCENT_PRESS}; border-color: {ACCENT}; }}
 
 /* ---- global search ---- */
 #SearchRow[selected="true"] {{ background: {_rgba(ACCENT, 31)}; border: 1px solid {_rgba(ACCENT, 89)}; }}
@@ -1195,6 +1555,8 @@ def _qss_home() -> str:
 QPushButton#AccentSwatch {{
     padding: 0; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;
 }}
+QPushButton#AccentSwatch:hover {{ border: 2px solid rgba(255,255,255,110); }}
+QPushButton#AccentSwatch:checked:hover {{ border: 2px solid {WHITE}; }}
 #AccentName {{ color: {TEXT}; font-size: 13px; font-weight: 600; background: transparent; }}
 /* decoder pill: green only for real hardware decode; neutral chip for
    software / idle (keyed on the text's OWN property: a descendant rule on
@@ -1227,8 +1589,8 @@ QPushButton#EpgNavBtn:disabled {{ background: transparent; border-color: {HAIRLI
 #EpgPopupWhen {{ color: {TEXT_DIM}; background: transparent; }}
 #EpgPopupDesc {{ color: {TEXT}; font-size: 12.5px; font-weight: 500; background: transparent; }}
 QPushButton#EpgPopupWatch {{
-    color: {WHITE}; background: {GRAD_ACCENT}; border: none; border-radius: 10px;
-    padding: 9px 16px; font-size: 13px; font-weight: 700; min-width: 0;
+    color: {WHITE}; background: {GRAD_ACCENT}; border: 1px solid transparent; border-radius: 10px;
+    padding: 8px 15px; font-size: 13px; font-weight: 700; min-width: 0;
 }}
 QPushButton#EpgPopupWatch:hover {{ background: {GRAD_ACCENT_HOVER}; }}
 QPushButton#EpgPopupWatch:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
@@ -1259,14 +1621,14 @@ QPushButton#LibrarySortBtn:pressed {{ background: {ACCENT_FILL}; border-color: {
 #LibraryEmpty {{
     background: {SURFACE}; border: 1px dashed {BORDER_STRONG}; border-radius: 16px;
 }}
-QPushButton#LibraryEmptyBtn, QPushButton#LibraryMoreBtn {{
+QPushButton#LibraryEmptyBtn, QPushButton#LibraryMoreBtn, QPushButton#EmptyAction {{
     color: {TEXT_HI}; background: {CARD}; border: 1px solid {BORDER};
     border-radius: 11px; padding: 10px 22px; font-size: 13px; font-weight: 600; min-width: 0;
 }}
-QPushButton#LibraryEmptyBtn:hover, QPushButton#LibraryMoreBtn:hover {{
+QPushButton#LibraryEmptyBtn:hover, QPushButton#LibraryMoreBtn:hover, QPushButton#EmptyAction:hover {{
     border-color: {ACCENT_LINE}; background: {RAISED};
 }}
-QPushButton#LibraryEmptyBtn:pressed, QPushButton#LibraryMoreBtn:pressed {{
+QPushButton#LibraryEmptyBtn:pressed, QPushButton#LibraryMoreBtn:pressed, QPushButton#EmptyAction:pressed {{
     background: {ACCENT_FILL}; border-color: {ACCENT};
 }}
 QPushButton#LibraryMoreBtn {{ color: {TEXT}; padding: 10px 26px; }}
@@ -1349,6 +1711,58 @@ QLabel#Toast {{
 }}
 QPushButton#VideoGearBtn:pressed {{ background: {ACCENT_PRESS}; }}
 QPushButton#VideoGearBtn::menu-indicator {{ image: none; width: 0; height: 0; }}
+
+/* Designed dialogs (ui/dialogs.py) — floating glass card. */
+#DialogCard {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {RAISED}, stop:1 {PANEL});
+    border: 1px solid rgba(255,255,255,30); border-radius: 18px;
+}}
+#DialogHead {{ background: transparent; }}
+QLabel#DialogIcon {{ background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 19px; }}
+QLabel#DialogIcon[tone="warn"] {{ background: {_rgba(GOLD, 30)}; border-color: {_rgba(GOLD, 110)}; }}
+QLabel#DialogIcon[tone="danger"] {{ background: {DANGER_FILL}; border-color: {DANGER_LINE}; }}
+#DialogTitle {{ color: {TEXT_HI}; font-size: 17px; font-weight: 800; background: transparent; }}
+#DialogText {{ color: {TEXT}; font-size: 13px; background: transparent; }}
+#DialogTextDim {{ color: {TEXT_DIM}; font-size: 12.5px; background: transparent; }}
+QPushButton#DialogClose {{
+    background: transparent; border: none; border-radius: 9px; padding: 0;
+    /* pin the 32x32 box set in code (a bare min-width:0 let it shrink to 16px) */
+    min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px;
+}}
+QPushButton#DialogClose:hover {{ background: {WHITE_HOVER}; }}
+#DialogCard QPushButton#HeroResume[variant="dialog"],
+#DialogCard QPushButton#LoginCancelBtn[variant="dialog"],
+#DialogCard QPushButton#DangerPill[variant="dialog"] {{
+    padding: 9px 20px; font-size: 13px; font-weight: 700; border-radius: 11px; min-height: 20px;
+}}
+#DialogCard QPushButton#DangerPill[variant="dialog"] {{ color: {WHITE}; background: {_rgba(DANGER, 200)}; border: 1px solid {DANGER}; }}
+#DialogCard QPushButton#DangerPill[variant="dialog"]:hover {{ background: {DANGER}; }}
+#DialogCard QPushButton#DangerPill[variant="dialog"]:pressed {{ background: {_rgba(DANGER, 150)}; }}
+QLabel#KeyCap {{
+    color: {TEXT_HI}; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #262B3C, stop:1 {CARD});
+    border: 1px solid rgba(255,255,255,31); border-bottom: 3px solid {APP_BG};
+    border-radius: 8px; padding: 5px 9px;
+}}
+QLabel#AccountTile {{
+    color: {WHITE}; background: {GRAD_ACCENT}; border-radius: 14px; font-size: 22px; font-weight: 800;
+}}
+#AccountName {{ color: {TEXT_HI}; font-size: 18px; font-weight: 800; background: transparent; }}
+QLabel#StatusChip {{ border-radius: 7px; padding: 3px 9px; }}
+QLabel#StatusChip[tone="ok"] {{ color: {OK}; background: {_rgba(OK, 26)}; border: 1px solid {_rgba(OK, 110)}; }}
+QLabel#StatusChip[tone="bad"] {{ color: {DANGER_HI}; background: {DANGER_FILL}; border: 1px solid {DANGER_LINE}; }}
+#DialogPanel {{ background: {_rgba(APP_BG, 150)}; border: 1px solid {HAIRLINE}; border-radius: 12px; }}
+#DialogKey {{ color: {TEXT_DIM}; font-size: 12.5px; background: transparent; }}
+#DialogValue {{ color: {TEXT_HI}; background: transparent; }}
+
+/* Top-right quality badges (4K = GOLD, FHD/HD = OK green, rest neutral) + clock. */
+#VideoBadges {{ background: transparent; }}
+QLabel#VideoBadge {{
+    color: {TEXT_HI}; background: {_rgba(APP_BG, 140)};
+    border: 1px solid rgba(255,255,255,56); border-radius: 8px; padding: 5px 10px;
+}}
+QLabel#VideoBadge[tone="uhd"] {{ color: #F2CC86; border-color: {_rgba(GOLD, 180)}; background: {_rgba(GOLD, 31)}; }}
+QLabel#VideoBadge[tone="hd"] {{ color: {OK}; border-color: {_rgba(OK, 150)}; background: {_rgba(OK, 26)}; }}
+QLabel#VideoClock {{ color: {TEXT_HI}; background: transparent; }}
 """
 
 
@@ -1363,7 +1777,7 @@ QLineEdit#LoginField:disabled {{
 }}
 QLineEdit#LoginField[invalid="true"] {{ border-color: {DANGER}; }}
 #LoginCard QPushButton#HeroResume:disabled {{
-    background: {ACCENT_DEEP}; color: {TEXT_HI}; border: none;
+    background: {ACCENT_DEEP}; color: {TEXT_HI}; border-color: transparent;
 }}
 #LoginCard QPushButton#LoginCancelBtn:disabled {{
     color: {TEXT_FAINT}; background: {HAIRLINE}; border-color: {HAIRLINE};
@@ -1374,9 +1788,9 @@ QLineEdit#LoginField[invalid="true"] {{ border-color: {DANGER}; }}
 #SplashHost {{ color: {TEXT_DIM}; }}
 #SplashStatus {{ color: {TEXT}; font-size: 13px; font-weight: 500; }}
 QPushButton#SplashSkip {{
-    background: transparent; border: none; border-radius: 8px;
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
     color: {ACCENT_HI}; font-size: 12.5px; font-weight: 600;
-    padding: 5px 12px; min-width: 0;
+    padding: 4px 11px; min-width: 0;
 }}
 QPushButton#SplashSkip:hover {{ background: {ACCENT_FILL}; color: {TEXT_HI}; }}
 QMessageBox#StartupNotice QLabel#qt_msgbox_informativelabel {{ min-width: 340px; }}
@@ -1412,46 +1826,63 @@ QPushButton#SpotGlassBtn:pressed, QPushButton#GenreChip:pressed,
 QPushButton#SeasonTab:pressed {{
     background: {ACCENT_FILL}; border-color: {ACCENT};
 }}
-QPushButton#GenreChip:checked:pressed {{ background: {ACCENT}; border-color: {ACCENT}; }}
+QPushButton#GenreChip:checked:pressed, QPushButton#SeasonTab:checked:pressed {{
+    background: {ACCENT}; border-color: {ACCENT};
+}}
 /* ---- pressed: flat (borderless) buttons get a firmer neutral wash ---- */
 QPushButton#NavButton:pressed, QPushButton#BrowserCatBtn:pressed,
 QPushButton#EpisodeDownloadBtn:pressed, QPushButton#SidebarCollapse:pressed,
 QPushButton#SplashSkip:pressed {{
     background: {BORDER_STRONG};
 }}
-QPushButton#NavButton:checked:pressed {{ background: {ACCENT_HOVER}; }}
+QPushButton#NavButton:checked:pressed {{ background: {ACCENT_PRESS}; }}
 /* ---- pressed: primaries keep their gradient, just deeper ---- */
 QPushButton#HeroResume:pressed, QPushButton#ReconnectRetry:pressed,
-QPushButton#NetBannerRetry:pressed {{
+QPushButton#NetBannerRetry:pressed, QPushButton#EpgPopupWatch:pressed,
+QPushButton#WatchBtn:pressed, QPushButton#SpotWatch:pressed {{
     background: {GRAD_ACCENT_PRESS};
 }}
-QPushButton#WatchBtn:pressed, QPushButton#SpotWatch:pressed {{ background: {TEXT}; }}
 QPushButton#AccentSwatch:pressed {{ border: 2px solid {TEXT_DIM}; }}
 
-/* ---- keyboard focus: a subtle accent ring / wash ---- */
+/* ---- keyboard focus: a ring that never looks like hover, and never
+   changes the box size (every ring colours an EXISTING 1px border —
+   buttons that had none reserve a transparent one, padding -1px) ---- */
 QPushButton[focusVisible="true"] {{ border-color: {ACCENT_LINE}; }}
 QPushButton[focusVisible="true"]:default {{ border-color: {TEXT_HI}; }}
+/* bordered neutral buttons: solid accent ring */
 QPushButton#HeaderIconBtn[focusVisible="true"], QPushButton#AccountPillBtn[focusVisible="true"],
 QPushButton#EpgNavBtn[focusVisible="true"],
 QPushButton#HeroSecondary[focusVisible="true"], QPushButton#FeaturedDetailsBtn[focusVisible="true"],
 QPushButton#LoginCancelBtn[focusVisible="true"], QPushButton#VideoGearBtn[focusVisible="true"],
 QPushButton#SpotGlassBtn[focusVisible="true"], QPushButton#GenreChip[focusVisible="true"],
-QPushButton#SeasonTab[focusVisible="true"] {{
+QPushButton#SeasonTab[focusVisible="true"], QPushButton#LibrarySortBtn[focusVisible="true"],
+QPushButton#LibraryEmptyBtn[focusVisible="true"], QPushButton#LibraryMoreBtn[focusVisible="true"],
+QPushButton#EmptyAction[focusVisible="true"],
+QPushButton#DownloadBtn[focusVisible="true"], QPushButton#DownloadAltBtn[focusVisible="true"] {{
     border-color: {ACCENT};
 }}
+/* a selected chip/tab is already accent-filled: ring it white */
+QPushButton#GenreChip[focusVisible="true"]:checked,
+QPushButton#SeasonTab[focusVisible="true"]:checked {{ border-color: {WHITE}; }}
+/* flat (borderless-looking) buttons: hover wash + an accent hairline ring.
+   NavButton's ring is painted by _NavButton.paintEvent (its left border is
+   the rail's reserved space), so it only gets the wash here. */
 QPushButton#NavButton[focusVisible="true"], QPushButton#BrowserCatBtn[focusVisible="true"],
 QPushButton#EpisodeDownloadBtn[focusVisible="true"], QPushButton#SidebarCollapse[focusVisible="true"],
 QPushButton#SplashSkip[focusVisible="true"], QPushButton#NetBannerClose[focusVisible="true"] {{
-    background: {WHITE_HOVER}; color: {TEXT_HI};
+    background: {WHITE_HOVER}; color: {TEXT_HI}; border-color: {ACCENT_LINE};
 }}
+QPushButton#NavButton[focusVisible="true"] {{ border-color: transparent; }}
 QPushButton#NavButton[focusVisible="true"]:checked {{ background: {ACCENT_HOVER}; }}
+/* gradient / solid primaries: white ring on the reserved transparent border */
 QPushButton#HeroResume[focusVisible="true"], QPushButton#ReconnectRetry[focusVisible="true"],
-QPushButton#NetBannerRetry[focusVisible="true"] {{
-    background: {GRAD_ACCENT_HOVER};
+QPushButton#NetBannerRetry[focusVisible="true"], QPushButton#EpgPopupWatch[focusVisible="true"],
+QPushButton#WatchBtn[focusVisible="true"], QPushButton#SpotWatch[focusVisible="true"],
+QPushButton#DangerPill[focusVisible="true"] {{
+    border-color: {WHITE};
 }}
-QPushButton#WatchBtn[focusVisible="true"], QPushButton#SpotWatch[focusVisible="true"] {{ background: {WHITE}; }}
 QPushButton#AccentSwatch[focusVisible="true"] {{ border: 2px solid {ACCENT_LINE}; }}
-QPushButton#AccentSwatch[focusVisible="true"]:checked {{ border: 2px solid {WHITE}; }}
+QPushButton#AccentSwatch[focusVisible="true"]:checked {{ border: 2px solid {ACCENT_HI}; }}
 
 /* ---- _Clickable frames (home_page.py): held = down="true", keyboard focus ---- */
 #PlaylistCard[down="true"], #SettingsBtn[down="true"],
@@ -1482,10 +1913,68 @@ def _qss_extensions() -> str:
 set_accent(ACCENT_KEY)
 
 
+class _MenuCardPainter(QObject):
+    """Paints every QMenu's rounded glass card. Qt skips a stylesheet
+    background on a translucent popup on Windows (only the items and border
+    drew), so the card is painted here, under the items, on each Paint."""
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Paint and isinstance(obj, QMenu):
+            p = QPainter(obj)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            r = QRectF(obj.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            p.setPen(QColor(255, 255, 255, 30))
+            p.setBrush(QColor(RAISED))
+            p.drawRoundedRect(r, 14, 14)
+            p.end()
+        return False
+
+
+_menu_card_painter: _MenuCardPainter | None = None
+
+
+class _TipCardPainter(QObject):
+    """Paints the tooltip's rounded card (CARD fill, ACCENT_LINE hairline,
+    radius 8) under the label text — the QTipLabel window is made frameless
+    + translucent in _TabFocusStyle.polish, and its QSS background is
+    transparent, so the rounded corners show what is behind the tip instead
+    of square CARD wedges."""
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Paint:
+            p = QPainter(obj)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(qcolor(ACCENT_LINE))
+            p.setBrush(QColor(CARD))
+            p.drawRoundedRect(QRectF(obj.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            p.end()
+        return False
+
+
+_tip_card_painter: _TipCardPainter | None = None
+
+
+def _dimmed_pixmap(pixmap: QPixmap, opacity: float = 0.35) -> QPixmap:
+    """``pixmap`` at ``opacity`` (same size + DPR) — the app's disabled look
+    for any icon/pixmap that has no explicit Disabled variant."""
+    out = QPixmap(pixmap.size())
+    out.setDevicePixelRatio(pixmap.devicePixelRatio())
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setOpacity(opacity)
+    p.drawPixmap(0, 0, pixmap)
+    p.end()
+    return out
+
+
 class _TabFocusStyle(QProxyStyle):
     """Push buttons take focus from Tab only (not from clicks), so a mouse click
     never leaves a focus ring behind or steals focus from the video / list the
-    user is driving with the keyboard — the ring means "keyboard is here"."""
+    user is driving with the keyboard — the ring means "keyboard is here".
+
+    Also: rounded glass menus + tooltips (frameless translucent popups), and
+    a dark-theme disabled icon look (35% opacity instead of Qt's default
+    grey wash, which LIGHTENS glyphs on this palette)."""
 
     # Window caption buttons are mouse-only in every native app; left in the
     # tab chain, WinMin (the first focusable widget) grabbed the initial focus
@@ -1493,12 +1982,52 @@ class _TabFocusStyle(QProxyStyle):
     _NO_FOCUS = frozenset({"WinMin", "WinMax", "WinClose"})
 
     def polish(self, arg):  # QStyle overload: QWidget / QPalette / QApplication
+        if isinstance(arg, QMenu) and not arg.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            # Rounded glass menus: a frameless, translucent popup lets the QSS
+            # border-radius show instead of a square window behind it.
+            arg.setWindowFlags(
+                arg.windowFlags() | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            arg.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            global _menu_card_painter
+            if _menu_card_painter is None:
+                _menu_card_painter = _MenuCardPainter()
+            arg.installEventFilter(_menu_card_painter)
+        elif (
+            isinstance(arg, QLabel)
+            and arg.metaObject().className() == "QTipLabel"
+            and not arg.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        ):
+            # Same treatment for tooltips (no native square drop shadow either).
+            arg.setWindowFlags(
+                arg.windowFlags() | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            arg.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            global _tip_card_painter
+            if _tip_card_painter is None:
+                _tip_card_painter = _TipCardPainter()
+            arg.installEventFilter(_tip_card_painter)
         if isinstance(arg, QPushButton):
             if arg.objectName() in self._NO_FOCUS:
                 arg.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             elif arg.focusPolicy() == Qt.FocusPolicy.StrongFocus:
                 arg.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         return super().polish(arg)
+
+    def generatedIconPixmap(self, mode, pixmap, option):  # noqa: N802
+        # Qt derives a QIcon's Disabled pixmap (when the icon has none) and a
+        # disabled QLabel's pixmap through here; its default grey wash makes
+        # glyphs BRIGHTER on a dark palette. Dim instead. (icons.nav_icon /
+        # osd_icon also ship an explicit TEXT_DISABLED variant.)
+        if mode == QIcon.Mode.Disabled and not pixmap.isNull():
+            return _dimmed_pixmap(pixmap)
+        return super().generatedIconPixmap(mode, pixmap, option)
+
+
+# event type -> _FocusVisibility handler; filled in after the class below.
+_FOCUS_HANDLERS: dict = {}
 
 
 class _FocusVisibility(QObject):
@@ -1518,27 +2047,44 @@ class _FocusVisibility(QObject):
         Qt.FocusReason.BacktabFocusReason,
         Qt.FocusReason.ShortcutFocusReason,
     )
-    _POINTER = (
-        QEvent.Type.MouseButtonPress,
-        QEvent.Type.MouseButtonDblClick,
-        QEvent.Type.TouchBegin,
-    )
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
         self._keyboard = False
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        t = event.type()
-        if t == QEvent.Type.KeyPress:
-            self._keyboard = True
-        elif t in self._POINTER:
-            self._keyboard = False
-        elif t == QEvent.Type.FocusIn and isinstance(obj, QWidget):
-            _set_focus_visible(obj, self._keyboard or event.reason() in self._KEY_REASONS)
-        elif t == QEvent.Type.FocusOut and isinstance(obj, QWidget):
-            _set_focus_visible(obj, False)
+    # This filter sees EVERY event of EVERY widget (tens of thousands per
+    # page build), so the hot path is one event.type() call and one dict
+    # lookup (_FOCUS_HANDLERS, bound as a default arg); only the handful of
+    # interesting types reach Python handlers below.
+    def eventFilter(self, obj, event, _get=_FOCUS_HANDLERS.get) -> bool:  # noqa: N802
+        handler = _get(event.type())
+        if handler is not None:
+            handler(self, obj, event)
         return False
+
+    def _on_key(self, obj, event) -> None:
+        self._keyboard = True
+
+    def _on_pointer(self, obj, event) -> None:
+        self._keyboard = False
+
+    def _on_focus_in(self, obj, event) -> None:
+        if isinstance(obj, QWidget):
+            _set_focus_visible(obj, self._keyboard or event.reason() in self._KEY_REASONS)
+
+    def _on_focus_out(self, obj, event) -> None:
+        if isinstance(obj, QWidget):
+            _set_focus_visible(obj, False)
+
+
+_FOCUS_HANDLERS.update({
+    QEvent.Type.KeyPress: _FocusVisibility._on_key,
+    QEvent.Type.MouseButtonPress: _FocusVisibility._on_pointer,
+    QEvent.Type.MouseButtonDblClick: _FocusVisibility._on_pointer,
+    QEvent.Type.TouchBegin: _FocusVisibility._on_pointer,
+    QEvent.Type.FocusIn: _FocusVisibility._on_focus_in,
+    QEvent.Type.FocusOut: _FocusVisibility._on_focus_out,
+})
 
 
 def _set_focus_visible(widget: QWidget, visible: bool) -> None:
@@ -1575,4 +2121,7 @@ def apply_theme(app: QApplication) -> None:
         _focus_visibility = _FocusVisibility(app)
         app.installEventFilter(_focus_visibility)
     app.setFont(QFont(UI_FONT, 10))
+    global STYLESHEET
+    _write_ui_assets()
+    STYLESHEET = _build_stylesheet()
     app.setStyleSheet(STYLESHEET)

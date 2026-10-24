@@ -45,7 +45,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -53,7 +52,7 @@ from PySide6.QtWidgets import (
 
 import requests
 
-from . import theme
+from . import dialogs, theme
 
 log = logging.getLogger(__name__)
 
@@ -658,16 +657,12 @@ class DownloadDialog(QDialog):
         """Ask before throwing a transfer away. True if it was cancelled."""
         pct = self._pct.text()
         progress = f" It's {pct} done." if pct else ""
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Cancel download?")
-        box.setText(f"Cancel downloading “{self._title}”?{progress}")
-        box.setInformativeText("The partial file will be deleted.")
-        stop = box.addButton("Cancel download", QMessageBox.ButtonRole.DestructiveRole)
-        keep = box.addButton("Keep downloading", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(keep)
-        box.exec()
-        if box.clickedButton() is stop and self._state == "running":
+        choice = dialogs.choose(
+            self, "Cancel download?", f"Cancel downloading “{self._title}”?{progress}",
+            [("Keep downloading", "keep", "secondary"), ("Cancel download", "stop", "danger")],
+            kind="danger", detail="The partial file will be deleted.", default="keep",
+        )
+        if choice == "stop" and self._state == "running":
             self._worker.cancel(keep_partial=False)
             return True
         return False
@@ -685,25 +680,19 @@ class DownloadDialog(QDialog):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._state == "running":
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Icon.Question)
-            box.setWindowTitle("Download in progress")
-            box.setText(f"“{self._title}” is still downloading.")
-            box.setInformativeText(
-                "Keep it downloading in the background? This card comes back when it finishes."
+            clicked = dialogs.choose(
+                self, "Download in progress", f"“{self._title}” is still downloading.",
+                [("Stay here", "cancel", "secondary"), ("Cancel download", "stop", "danger"),
+                 ("Keep in background", "bg", "primary")],
+                detail="Keep it downloading in the background? This card comes back when it finishes.",
+                default="bg",
             )
-            bg = box.addButton("Keep downloading", QMessageBox.ButtonRole.AcceptRole)
-            stop = box.addButton("Cancel download", QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton("Stay here", QMessageBox.ButtonRole.RejectRole)
-            box.setDefaultButton(bg)
-            box.exec()
-            clicked = box.clickedButton()
-            if clicked is bg and self._state == "running":
+            if clicked == "bg" and self._state == "running":
                 self._background = True
                 event.ignore()
                 self.hide()
                 return
-            if clicked is stop and self._state == "running":
+            if clicked == "stop" and self._state == "running":
                 self._worker.cancel(keep_partial=False)
                 self._dispose = True
                 self._accept_close(event)

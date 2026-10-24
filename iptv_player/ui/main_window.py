@@ -47,12 +47,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
+    QStyleOptionButton,
     QTextEdit,
     QToolTip,
     QVBoxLayout,
@@ -86,9 +87,13 @@ from ..player.gl_widget import MpvGlWidget
 from ..xtream import XtreamClient
 from ..xtream.client import error_summary, make_session
 from ..xtream.models import Episode, Movie, Stream
-from . import download, theme
+from . import download, image_cache, theme
 from .home_page import HomePage
-from .icons import category_icon, favorite_icon, nav_icon, osd_icon, paint_hue_block, win_icon
+from .icons import (
+    category_icon, category_kind, favorite_icon, nav_icon, osd_icon, paint_hue_block, win_icon,
+)
+from . import dialogs
+from .menus import add_header
 from .login import ProfileDialog
 from .textfmt import clean_name, hue_for, initials
 from .download import DownloadDialog
@@ -156,6 +161,9 @@ _CACHE_TTL_LIVE_S = 10 * 60
 _CACHE_TTL_VOD_S = 30 * 60
 _CACHE_MAX_ENTRIES = 48
 _GUIDE_LIMIT = 1500  # channels handed to the TV Guide (it paints lazily)
+_HOME_SAMPLE = 18  # tiles on Home's "From {category}" shelf
+_COUNT_SUFFIX = re.compile(r"\s*\(\s*[\d,.]+\s*\)\s*$")  # "Favorites (5)" -> "Favorites"
+_HERO_EPG_TTL_S = 60.0  # a Home revisit reuses the hero's now/next this long
 # Movie / episode resume positions (config.load_progress / save_progress).
 _PROGRESS_SAMPLE_MS = 5000  # how often the playing position is sampled
 _PROGRESS_SAVE_S = 20.0  # at most one progress.json write per this many s
@@ -196,6 +204,53 @@ class _ClickForward(QObject):
         return False
 
 
+class _ElidingButton(QPushButton):
+    """#BrowserCatBtn: a QPushButton whose label is elided (ElideRight) to
+    its real content width — QPushButton never elides, so a long provider
+    category name was sliced mid-glyph at the column edge. ``set_full_text``
+    keeps the whole name (also the tooltip while it's elided); the visible
+    text is re-fitted on every resize / font change. Horizontal size policy
+    Ignored: the full name's sizeHint can't push the count / caret out of
+    the fixed-width column."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full = ""
+        policy = self.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.setSizePolicy(policy)
+
+    def full_text(self) -> str:
+        return self._full
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text or ""
+        self._fit()
+
+    def _fit(self) -> None:
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        # the QSS box (border + padding) is outside the contents rect
+        avail = self.style().subElementRect(
+            QStyle.SubElement.SE_PushButtonContents, opt, self
+        ).width()
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(0, avail))
+        if shown != self.text():
+            self.setText(shown)
+        tip = self._full if shown != self._full else ""
+        if tip != self.toolTip():
+            self.setToolTip(tip)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._fit()  # the QSS font/padding arrives with polish
+
+
 def _fetch_icon_bytes(url: str, session: requests.Session) -> bytes | None:
     try:
         resp = session.get(url, timeout=8)
@@ -211,10 +266,15 @@ def _fetch_icon_bytes(url: str, session: requests.Session) -> bytes | None:
 
 
 def _fetch_image(url: str, session: requests.Session, max_edge: int) -> QImage | None:
-    """Worker-thread half of a logo/poster fetch: download, decode and
-    downscale to ``max_edge`` px on the long side. QImage is safe off the GUI
-    thread (QPixmap is not), so the GUI thread only pays QPixmap.fromImage()
-    and never holds a full-resolution decode."""
+    """Worker-thread half of a logo/poster fetch: the downscaled copy from
+    the on-disk image cache, else download, decode, downscale to
+    ``max_edge`` px on the long side and cache it. QImage is safe off the
+    GUI thread (QPixmap is not), so the GUI thread only pays
+    QPixmap.fromImage(), never holds a full-resolution decode and never
+    touches the disk."""
+    img = image_cache.load(url, max_edge)
+    if img is not None:
+        return img
     data = _fetch_icon_bytes(url, session)
     if not data:
         return None
@@ -228,6 +288,9 @@ def _fetch_image(url: str, session: requests.Session, max_edge: int) -> QImage |
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
+        image_cache.store(url, max_edge, img)
+    else:
+        image_cache.store(url, max_edge, img, original=data)  # as downloaded
     return img
 
 
@@ -292,8 +355,9 @@ class _ChannelDelegate(QStyledItemDelegate):
     an accent "playing" marker on the channel currently on air.
 
     Item data: DisplayRole = cleaned name, _ROLE_PROGRAM = programme title
-    (None = not known yet, which reserves the line so a late EPG answer
-    doesn't shift the name; "" = no programme, the name is centred).
+    (None = not known yet, "" = no programme). The programme line is ALWAYS
+    reserved, so names never jump as EPG answers stream in; without a title
+    it carries a quiet TEXT_FAINT fallback (the channel's cleaned category).
     ``stream_at(row)``, ``playing_id()`` and ``logo_at(row)`` (downscaled
     logo from MainWindow's bounded LRU, or None) come from MainWindow —
     logos deliberately aren't stored on the items, so evicting one from the
@@ -335,19 +399,19 @@ class _ChannelDelegate(QStyledItemDelegate):
             self._fonts = (name, prog, theme.mono(11), initials_font)
         return self._fonts
 
-    def _layout(self, rect: QRect, base: QFont, program) -> tuple[QRectF, QRectF, QRectF | None]:
-        """(logo box, name rect, programme rect or None) for a row rect."""
+    def _layout(self, rect: QRect, base: QFont) -> tuple[QRectF, QRectF, QRectF]:
+        """(logo box, name rect, programme rect) for a row rect. The
+        programme line is always reserved: a name never moves when its
+        row's EPG answer arrives (or turns out empty)."""
         name_font, prog_font, _num, _ini = self._font_set(base)
         card = self._card(rect)
         box = QRectF(card.left() + 12, card.center().y() - _ROW_LOGO / 2, _ROW_LOGO, _ROW_LOGO)
         left, right = box.right() + 12, card.right() - 12
         name_h = QFontMetrics(name_font).height()
         prog_h = QFontMetrics(prog_font).height()
-        reserve = program is None or bool(program)
-        block = name_h + (2 + prog_h if reserve else 0)
-        top = card.center().y() - block / 2
+        top = card.center().y() - (name_h + 2 + prog_h) / 2
         name_rect = QRectF(left, top, right - left, name_h)
-        prog_rect = QRectF(left, top + name_h + 2, right - left, prog_h) if reserve else None
+        prog_rect = QRectF(left, top + name_h + 2, right - left, prog_h)
         return box, name_rect, prog_rect
 
     # -- placeholder art ------------------------------------------------ #
@@ -401,7 +465,7 @@ class _ChannelDelegate(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         playing = stream is not None and stream.id == self._playing_id()
         name_font, prog_font, num_font, ini_font = self._font_set(option.font)
-        box, name_rect, prog_rect = self._layout(option.rect, option.font, program)
+        box, name_rect, prog_rect = self._layout(option.rect, option.font)
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -460,14 +524,17 @@ class _ChannelDelegate(QStyledItemDelegate):
             self._TEXT_FLAGS,
             QFontMetrics(name_font).elidedText(name, Qt.TextElideMode.ElideRight, int(avail)),
         )
-        if program and prog_rect is not None:
+        # Second line: the programme on air, else (unknown yet / no EPG) a
+        # quiet category line so every row has the same two-line rhythm.
+        line = program or (clean_name(stream.category or "") if stream is not None else "")
+        if line:
             painter.setFont(prog_font)
-            painter.setPen(_qcolor(theme.TEXT_DIM))
+            painter.setPen(_qcolor(theme.TEXT_DIM if program else theme.TEXT_FAINT))
             painter.drawText(
                 prog_rect,
                 self._TEXT_FLAGS,
                 QFontMetrics(prog_font).elidedText(
-                    program, Qt.TextElideMode.ElideRight, int(prog_rect.width())
+                    line, Qt.TextElideMode.ElideRight, int(prog_rect.width())
                 ),
             )
         painter.restore()
@@ -480,11 +547,11 @@ class _ChannelDelegate(QStyledItemDelegate):
         name = index.data(Qt.ItemDataRole.DisplayRole) or ""
         program = index.data(_ROLE_PROGRAM) or ""
         name_font, prog_font, _num, _ini = self._font_set(option.font)
-        _box, name_rect, prog_rect = self._layout(option.rect, option.font, program or None)
+        _box, name_rect, prog_rect = self._layout(option.rect, option.font)
         # -40: the right-hand channel number / playing marker also eats width.
-        clipped = QFontMetrics(name_font).horizontalAdvance(name) > name_rect.width() - 40 or (
-            prog_rect is not None
-            and QFontMetrics(prog_font).horizontalAdvance(program) > prog_rect.width()
+        clipped = (
+            QFontMetrics(name_font).horizontalAdvance(name) > name_rect.width() - 40
+            or QFontMetrics(prog_font).horizontalAdvance(program) > prog_rect.width()
         )
         if clipped:
             QToolTip.showText(event.globalPos(), f"{name}\n{program}" if program else name, view)
@@ -791,7 +858,7 @@ class MainWindow(QMainWindow):
 
         # Category header: current category name + caret, opens a themed
         # QMenu (QMenu is already globally styled) listing list_cat's rows.
-        self._cat_btn = QPushButton("")
+        self._cat_btn = _ElidingButton()  # long names elide (full name in the tooltip)
         self._cat_btn.setObjectName("BrowserCatBtn")
         self._cat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         # Provider category names are sometimes Arabic/RTL — force LTR chrome
@@ -855,11 +922,17 @@ class MainWindow(QMainWindow):
         # the current channel / toggle HLS — the design's player screen has
         # no separate header strip, just small icon buttons over the video.
         gear_menu = QMenu(self)
+        gear_menu.setMinimumWidth(290)
+        dim = theme.TEXT_DIM
+        # Header naming the channel/title the menu acts on (set on open).
+        self._gear_header_act, self._gear_header = add_header(gear_menu, "")
         # retry() (not a bare re-play) re-emits channel_changed, which hides
         # a "Channel unavailable" panel, and re-arms the watchdog.
-        self.act_reload = gear_menu.addAction("Reload channel")
+        self.act_reload = gear_menu.addAction(nav_icon("refresh", dim, 18), "Reload channel")
         self.act_reload.triggered.connect(lambda _=False: self.controller.retry())
-        self.act_hls = gear_menu.addAction("Use HLS (.m3u8) for current channel")
+        self.act_gear_fav = gear_menu.addAction(nav_icon("star", dim, 18), "Add to Favorites")
+        self.act_gear_fav.triggered.connect(self._gear_toggle_favorite)
+        self.act_hls = gear_menu.addAction(nav_icon("stack", dim, 18), "Use HLS (.m3u8) stream")
         self.act_hls.setCheckable(True)
         self.act_hls.setChecked(self._stream_format == "m3u8")
         self.act_hls.toggled.connect(
@@ -868,8 +941,15 @@ class MainWindow(QMainWindow):
         gear_menu.addSeparator()
         # Audio / subtitle tracks of the current file (filled on open —
         # the lists are empty until the file has loaded).
-        self._audio_menu = gear_menu.addMenu("Audio")
-        self._sub_menu = gear_menu.addMenu("Subtitles")
+        self._audio_menu = gear_menu.addMenu(osd_icon("volume", dim, 18), "Audio track")
+        self._sub_menu = gear_menu.addMenu(nav_icon("subtitles", dim, 18), "Subtitles")
+        self._gear_track_sep = gear_menu.addSeparator()
+        act_pip = gear_menu.addAction(osd_icon("pip", dim, 18), "Picture-in-Picture\tP")
+        act_pip.triggered.connect(lambda _=False: self._toggle_pip())
+        act_full = gear_menu.addAction(osd_icon("fullscreen", dim, 18), "Fullscreen\tF")
+        act_full.triggered.connect(lambda _=False: self._toggle_fullscreen())
+        act_keys = gear_menu.addAction(nav_icon("keyboard", dim, 18), "Keyboard shortcuts")
+        act_keys.triggered.connect(lambda _=False: self._show_hotkeys())
         gear_menu.aboutToShow.connect(self._sync_gear_menu)
         self.video_container.gear_btn.setMenu(gear_menu)
 
@@ -905,7 +985,7 @@ class MainWindow(QMainWindow):
         self._notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._notice.setWordWrap(True)
         self._notice.hide()
-        theme.add_shadow(self._notice, blur=30, y=10, alpha=140)
+        theme.add_shadow(self._notice, blur=30, y=10, alpha=140, radius=12)  # #WindowNotice r12
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.timeout.connect(self._notice.hide)
@@ -1042,13 +1122,11 @@ class MainWindow(QMainWindow):
                 self._home.set_continue_logo(featured.icon)
         self._push_home_stats()
 
-        self._home.set_recent(self._recent_rows(), progress_lookup=self._tile_progress)
+        recent_rows = self._recent_rows()
+        self._home.set_recent(recent_rows, progress_lookup=self._tile_progress)
         self._home.set_favorites(self._favorites)
-        # "Trending in {current category}" = the channels we already have loaded.
-        cur_cat = self.list_cat.currentItem()
-        self._home.set_trending(
-            cur_cat.text() if cur_cat is not None else "", list(self._channels[:18])
-        )
+        on_home = {item.id for item, _when in recent_rows if getattr(item, "kind", "") == "live"}
+        self._home.set_trending(*self._home_sample(on_home))
         self._home.set_format(self._stream_format)
         self._home.set_low_latency(self._config.player.low_latency)
         self._home.set_decoder(self._decoder_text, self._decoder_hw)
@@ -1061,6 +1139,29 @@ class MainWindow(QMainWindow):
         )
         if getattr(self, "_titlebar", None) is not None:
             self._titlebar.set_profile(self._profile_name())
+
+    def _home_sample(self, on_home: set[int]) -> tuple[str | None, list[Stream]]:
+        """(label, channels) for Home's "From {category}" shelf: the first
+        channels of the list Live TV shows — provider order, so the copy
+        says where they come from, never "trending". Channels Home already
+        has a tile for (Continue watching ``on_home`` / Favorites) are left
+        out, and when that list IS the Favorites pseudo-category there is
+        no shelf at all (it would repeat the Favorites shelf tile for tile).
+        "All channels" gets the generic label. Stops after _HOME_SAMPLE
+        picks, so a 15k list costs a handful of iterations."""
+        cur_cat = self.list_cat.currentItem()
+        cat_id = cur_cat.data(_ROLE_ID) if cur_cat is not None else None
+        if cur_cat is None or cat_id == _FAV_CAT or not self._channels:
+            return None, []
+        skip = self._fav_ids | on_home
+        picks: list[Stream] = []
+        for stream in self._channels:
+            if stream.id not in skip:
+                picks.append(stream)
+                if len(picks) >= _HOME_SAMPLE:
+                    break
+        label = _COUNT_SUFFIX.sub("", cur_cat.text()) if cat_id is not None else ""
+        return label, picks
 
     def _recent_rows(self) -> list[tuple[object, str]]:
         """'Continue watching': live history + part-watched movies/episodes,
@@ -1787,16 +1888,14 @@ class MainWindow(QMainWindow):
         # The account allows a single connection: a download occupies it just
         # like a playing stream, so warn before starting one during playback.
         if self.controller.current_stream is not None:
-            answer = QMessageBox.question(
+            if not dialogs.confirm(
                 self,
                 "Download while playing?",
                 "Your IPTV account allows one connection at a time.\n"
                 "Downloading now may interrupt playback, or the download "
                 "may fail until you stop watching.\n\nStart the download anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+                ok="Download anyway", cancel="Not now", kind="warning",
+            ):
                 return
         path, _filter = QFileDialog.getSaveFileName(
             self, "Save download as", suggested, f"Video (*.{ext});;All files (*.*)"
@@ -1867,20 +1966,36 @@ class MainWindow(QMainWindow):
     def _fetch_hero_epg(self, stream: Stream) -> None:
         """Best-effort now/next for the dashboard hero (read-only EPG metadata —
         never opens a stream, so it's safe alongside the one live connection)."""
-        sid, client = stream.id, self._client
+        sid, client, gen = stream.id, self._client, self._profile_gen
         self._hero_epg_target = sid
+        # Every Home visit refreshes the hero: reuse a recent answer for the
+        # same channel instead of asking the provider again each time.
+        memo = getattr(self, "_hero_epg_memo", None)
+        if (
+            memo is not None and memo[:2] == (sid, gen)
+            and time.monotonic() - memo[2] < _HERO_EPG_TTL_S
+        ):
+            self._on_hero_epg(sid, memo[3])
+            return
+
+        def _got(listings) -> None:
+            if gen != self._profile_gen:
+                return  # the old account's answer
+            self._hero_epg_memo = (sid, gen, time.monotonic(), listings)
+            self._on_hero_epg(sid, listings)
+
         run_async(
             lambda: client.get_short_epg(sid, 3),
-            on_result=lambda listings: self._on_hero_epg(sid, listings),
+            on_result=_got,
             on_error=lambda _e: None,
         )
 
     def _on_hero_epg(self, sid: int, listings) -> None:
         if getattr(self, "_hero_epg_target", None) != sid:
             return  # a newer hero superseded this fetch
-        now_t, next_t, frac = self._parse_now_next(listings)
+        now_t, next_t, frac, start, stop = self._parse_now_next(listings)
         if now_t or next_t:
-            self._home.set_now_next(now_t, next_t, frac)
+            self._home.set_now_next(now_t, next_t, frac, start=start, end=stop)
 
     def _fetch_now_playing(self, stream: Stream) -> None:
         """Feed the player's now-playing overlay: logo + current programme
@@ -1952,10 +2067,12 @@ class MainWindow(QMainWindow):
         return (None, "", "", 0.0)
 
     @staticmethod
-    def _parse_now_next(listings) -> tuple[str | None, str | None, float]:
+    def _parse_now_next(listings) -> tuple[str | None, str | None, float, int | None, int | None]:
+        """(now title, next title, fraction elapsed, now start, now stop) —
+        the times are None when nothing is on air."""
         rows = MainWindow._epg_rows(listings)
         if not rows:
-            return (None, None, 0.0)
+            return (None, None, 0.0, None, None)
         now = int(time.time())
         current = upcoming = None
         for i, (start, stop, title) in enumerate(rows):
@@ -1972,10 +2089,12 @@ class MainWindow(QMainWindow):
         if current:
             start, stop, title = current
             frac = (now - start) / (stop - start) if stop > start else 0.0
-            return (title, upcoming[2] if upcoming else None, max(0.0, min(1.0, frac)))
+            return (
+                title, upcoming[2] if upcoming else None, max(0.0, min(1.0, frac)), start, stop
+            )
         if upcoming:
-            return (None, upcoming[2], 0.0)
-        return (None, None, 0.0)
+            return (None, upcoming[2], 0.0, None, None)
+        return (None, None, 0.0, None, None)
 
     # ------------------------------------------------------------------ #
     # Category dropdown (list_cat stays a headless data model — see
@@ -1988,18 +2107,29 @@ class MainWindow(QMainWindow):
         same currentItemChanged -> _on_category_changed codepath the old
         visible category list used to trigger by click — no forked logic."""
         menu = QMenu(self)
+        menu.setMinimumWidth(max(260, self._cat_btn.width()))
+        current = self.list_cat.currentRow()
         for row in range(self.list_cat.count()):
             item = self.list_cat.item(row)
-            action = menu.addAction(item.icon(), item.text())
+            active = row == current
+            if item.data(_ROLE_ID) == _FAV_CAT:
+                icon = nav_icon("star_fill", theme.ACCENT_HI, 18)
+            else:
+                icon = nav_icon(category_kind(item.text()), theme.ACCENT_HI if active else theme.TEXT_DIM, 18)
+            action = menu.addAction(icon, item.text())
+            action.setCheckable(True)
+            action.setChecked(active)
             action.triggered.connect(lambda _checked=False, r=row: self.list_cat.setCurrentRow(r))
-        menu.exec(self._cat_btn.mapToGlobal(self._cat_btn.rect().bottomLeft()))
+            if row == 0 and self.list_cat.count() > 1 and item.data(_ROLE_ID) == _FAV_CAT:
+                menu.addSeparator()  # Favorites sits above the provider's list
+        menu.exec(self._cat_btn.mapToGlobal(self._cat_btn.rect().bottomLeft() + QPoint(0, 6)))
 
     def _sync_cat_button_text(self, current: QListWidgetItem, _prev) -> None:
         """Keep the visible '#BrowserCatBtn' label in sync with list_cat's
         current row — a separate slot from _on_category_changed so that
         method's existing signature/behavior stays untouched."""
         if current is not None:
-            self._cat_btn.setText(current.text())
+            self._cat_btn.set_full_text(current.text())
 
     def _visible_rows(self, margin: int = _ROW_PREFETCH) -> list[int]:
         """Rows on screen (plus ``margin`` rows either side), skipping rows
@@ -2135,9 +2265,7 @@ class MainWindow(QMainWindow):
         log.warning("Profile switch to %r failed: %s", profile.name, headline)
         self._set_status(f"Couldn't switch to {profile.name}")
         self._notice.hide()
-        QMessageBox.warning(
-            self, headline, f"Couldn't switch to '{profile.name}'.\n\n{detail}"
-        )
+        dialogs.message(self, headline, f"Couldn't switch to '{profile.name}'.\n\n{detail}", "error")
         self._refresh_home()  # restore the highlight on the active profile
 
     def _close_client_later(self, client) -> None:
@@ -2265,10 +2393,10 @@ class MainWindow(QMainWindow):
         # per-profile data (favorites / history / resume points) move to it.
         if not save_profiles(self._profiles):
             self._profiles = old_profiles
-            QMessageBox.warning(
+            dialogs.message(
                 self, "Couldn't save playlist",
                 "The changes couldn't be written to disk, so nothing was changed.\n"
-                "Check that %APPDATA%\\IPTVPlayer is writable.",
+                "Check that %APPDATA%\\IPTVPlayer is writable.", "error",
             )
             return
         if renamed and not rename_profile_data(old_name, updated.name):
@@ -2313,13 +2441,11 @@ class MainWindow(QMainWindow):
         if len(self._profiles) <= 1 or self._active_profile is None:
             return
         cur = self._active_profile
-        if (
-            QMessageBox.question(
-                self,
-                "Remove profile",
-                f"Remove profile '{cur.name}'?\nIts favorites will also be removed.",
-            )
-            != QMessageBox.StandardButton.Yes
+        if not dialogs.confirm(
+            self,
+            "Remove playlist",
+            f"Remove '{cur.name}' from this PC?\nIts favorites, history and resume points go with it.",
+            ok="Remove", danger=True,
         ):
             return
         nxt = next(
@@ -2341,10 +2467,10 @@ class MainWindow(QMainWindow):
             if not save_profiles(remaining):
                 self._close_client_later(client)
                 self._notice.hide()
-                QMessageBox.warning(
+                dialogs.message(
                     self, "Couldn't remove playlist",
                     "The playlist list couldn't be written to disk, so nothing was removed.\n"
-                    "Check that %APPDATA%\\IPTVPlayer is writable.",
+                    "Check that %APPDATA%\\IPTVPlayer is writable.", "error",
                 )
                 return
             self._profiles = remaining
@@ -2473,10 +2599,9 @@ class MainWindow(QMainWindow):
     def _on_update_result(self, info, silent: bool) -> None:
         if info is None:
             if not silent:
-                QMessageBox.information(
-                    self,
-                    "Up to date",
-                    f"You're on the latest version (v{updater.current_version()}).",
+                dialogs.message(
+                    self, "You're up to date",
+                    f"IPTV Player v{updater.current_version()} is the latest version.",
                 )
             return
         if self._update_dialog is not None:
@@ -2489,11 +2614,7 @@ class MainWindow(QMainWindow):
     def _on_update_error(self, exc: Exception, silent: bool) -> None:
         log.warning("Update check failed: %s", exc)
         if not silent:
-            QMessageBox.warning(
-                self,
-                "Update check failed",
-                f"Couldn't check for updates:\n{exc}",
-            )
+            dialogs.message(self, "Update check failed", f"Couldn't check for updates:\n{exc}", "warning")
 
     # ------------------------------------------------------------------ #
     # Categories
@@ -2815,15 +2936,21 @@ class MainWindow(QMainWindow):
         stream = self._channels[row]
         is_fav = stream.id in self._fav_ids
         menu = QMenu(self)
+        menu.setMinimumWidth(260)
+        num = getattr(stream, "num", None)
+        add_header(menu, stream.name, clean_name(stream.category or "") or "Live channel",
+                   str(num) if num else initials(stream.name, 2))
         # Drawn icons, never a text star (U+2605 isn't in the bundled fonts
         # and rendered as a tofu box).
-        play = menu.addAction(osd_icon("play", theme.TEXT, 16), "Play channel")
+        playing = self._playing_live_id() == stream.id
+        play = menu.addAction(osd_icon("play", theme.TEXT_DIM, 18),
+                              "Playing now" if playing else "Play channel")
+        play.setEnabled(not playing)
         play.triggered.connect(lambda _=False, s=stream: self._play_stream(s))
-        menu.addSeparator()
         if is_fav:
-            action = menu.addAction(nav_icon("star", theme.TEXT_DIM, 16), "Remove from Favorites")
+            action = menu.addAction(nav_icon("star_fill", theme.RATING, 18), "Remove from Favorites")
         else:
-            action = menu.addAction(self._fav_icon, "Add to Favorites")
+            action = menu.addAction(nav_icon("star", theme.TEXT_DIM, 18), "Add to Favorites")
         action.triggered.connect(lambda _=False, s=stream: self._toggle_favorite(s))
         menu.exec(self.list_chan.viewport().mapToGlobal(pos))
 
@@ -2861,7 +2988,7 @@ class MainWindow(QMainWindow):
             self.list_cat.item(0).setText(label)
             current = self.list_cat.currentItem()
             if current is not None and current.data(_ROLE_ID) == _FAV_CAT:
-                self._cat_btn.setText(label)
+                self._cat_btn.set_full_text(label)
 
     @staticmethod
     def _dict_to_stream(d) -> Stream | None:
@@ -3242,37 +3369,25 @@ class MainWindow(QMainWindow):
             return str(exp)
 
     def _show_account(self) -> None:
-        info = self._user_info
-        if not info:
-            QMessageBox.information(
-                self,
-                "Account info",
-                f"Profile: {self._profile_name() or '—'}\n\nNo account info available yet.",
-            )
-            return
-        lines = [
-            f"Profile: {self._profile_name() or '—'}",
-            f"Status: {info.get('status', '?')}",
-            f"Expires: {self._format_expiry(info.get('exp_date'))}",
-            f"Trial: {info.get('is_trial', '?')}",
-            f"Active connections: {info.get('active_cons', '?')}",
-            f"Max connections: {info.get('max_connections', '?')}",
+        info = self._user_info or {}
+        user = info.get("user_info") if isinstance(info.get("user_info"), dict) else info
+
+        def val(key: str) -> str:
+            v = user.get(key)
+            return "—" if v in (None, "") else str(v)
+
+        trial = user.get("is_trial")
+        rows = [
+            ("Expires", self._format_expiry(user.get("exp_date")) if user else "—"),
+            ("Connections", f"{val('active_cons')} / {val('max_connections')} in use"),
+            ("Trial", "Yes" if str(trial) in ("1", "true", "True") else ("No" if trial is not None else "—")),
+            ("Server", getattr(self._client, "display_host", lambda: "—")() or "—"),
         ]
-        QMessageBox.information(self, "Account info", "\n".join(lines))
+        dialogs.AccountDialog(self, self._profile_name() or "—",
+                              str(user.get("status")) if user.get("status") else None, rows).exec()
 
     def _show_hotkeys(self) -> None:
-        QMessageBox.information(
-            self,
-            "Hotkeys",
-            "Space — pause/play\n"
-            "F — toggle fullscreen\n"
-            "P — Picture-in-Picture (small always-on-top window)\n"
-            "M — mute\n"
-            "Up / Down — previous / next channel (when the video has focus)\n"
-            "Left / Right — skip 10s back / forward (movies and episodes)\n"
-            "Esc — exit fullscreen / PiP\n"
-            "Double-click video — toggle fullscreen",
-        )
+        dialogs.HotkeysDialog(self).exec()
 
     # ------------------------------------------------------------------ #
     # Fullscreen
@@ -3458,11 +3573,36 @@ class MainWindow(QMainWindow):
     def _sync_gear_menu(self) -> None:
         cur = self.controller.current_stream
         live = cur is not None and getattr(cur, "kind", "live") == "live"
+        if cur is None:
+            self._gear_header.set("Nothing playing", "Pick a channel to start", None)
+        else:
+            name = getattr(cur, "name", "") or ""
+            num = getattr(cur, "num", None)
+            kind = getattr(cur, "kind", "live")
+            sub = {"live": "Live channel", "vod": "Movie", "episode": "Episode"}.get(kind, "Now playing")
+            if live and num:
+                sub = f"Live · CH {num}"
+            self._gear_header.set(name, sub, str(num) if live and num else initials(name or "?", 2))
         self.act_reload.setText("Reload channel" if live or cur is None else "Reload video")
         self.act_reload.setEnabled(cur is not None)
         self.act_hls.setVisible(live or cur is None)
+        self.act_gear_fav.setVisible(live)
+        if live:
+            fav = cur.id in self._fav_ids
+            self.act_gear_fav.setText("Remove from Favorites" if fav else "Add to Favorites")
+            self.act_gear_fav.setIcon(
+                nav_icon("star_fill", theme.RATING, 18) if fav else nav_icon("star", theme.TEXT_DIM, 18)
+            )
         self._fill_track_menu(self._audio_menu, self.controller.audio_tracks(), None)
         self._fill_track_menu(self._sub_menu, self.controller.subtitle_tracks(), "Off")
+        self._gear_track_sep.setVisible(
+            self._audio_menu.menuAction().isVisible() or self._sub_menu.menuAction().isVisible()
+        )
+
+    def _gear_toggle_favorite(self) -> None:
+        cur = self.controller.current_stream
+        if cur is not None and getattr(cur, "kind", "live") == "live":
+            self._toggle_favorite(cur)
 
     def _fill_track_menu(self, menu: QMenu, tracks: list[dict], off_label: str | None) -> None:
         """Checkable track list (+ an "Off" entry for subtitles). The menu is
@@ -3502,10 +3642,12 @@ class MainWindow(QMainWindow):
             self.video_container.setFocus()
         else:
             self.setFocus()  # not a sidebar button: Space would toggle it
+        # Keep the logo/poster disk cache bounded (once, well after startup).
+        image_cache.schedule_trim()
         notices = take_corrupt_notices()
         if notices:
-            QMessageBox.warning(self, "Some saved data couldn't be read",
-                                corrupt_notice_text(notices))
+            dialogs.message(self, "Some saved data couldn't be read",
+                            corrupt_notice_text(notices), "warning")
         if not self._user_info:
             client, gen = self._client, self._profile_gen
 
@@ -3520,16 +3662,14 @@ class MainWindow(QMainWindow):
         running = [d for d in download.active_dialogs() if self._dialog_active(d)]
         if running and not self._closing:
             n = len(running)
-            answer = QMessageBox.question(
+            if not dialogs.confirm(
                 self,
                 "Downloads in progress",
                 f"{n} download{'s are' if n != 1 else ' is'} still running.\n\n"
                 "Quit anyway? Downloading the same title again later picks up "
                 "where it stopped.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+                ok="Quit", cancel="Keep downloading", danger=True,
+            ):
                 event.ignore()
                 return
         if self._closing:

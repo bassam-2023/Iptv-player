@@ -35,7 +35,7 @@ a = Analysis(
     binaries=[(LIBMPV, ".")],
     datas=[(ICON, "iptv_player/resources")]
     + [(font, "iptv_player/resources/fonts") for font in FONTS],
-    hiddenimports=["mpv"],
+    hiddenimports=["mpv", "PySide6.QtSvg"],  # svg_icons.py renders the icon set
     hookspath=[],
     excludes=[
         # Large, unused Qt modules — keep the bundle lean.

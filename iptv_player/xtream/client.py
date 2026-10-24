@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import re
 from typing import Any
 from urllib.parse import quote, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.sessions import merge_setting
+from requests.utils import get_environ_proxies
 from urllib3.util.retry import Retry
 
 from .models import Category, Episode, Movie, Programme, Series, Stream
@@ -126,6 +129,58 @@ def make_session() -> requests.Session:
     return _make_session()
 
 
+class _EnvMemoSession(requests.Session):
+    """A Session that looks at the environment once per destination.
+
+    ``requests`` re-reads the proxy setup on EVERY request (trust_env):
+    ``getproxies()`` / ``proxy_bypass()`` query the Windows registry each
+    time — ~7 ms per call, so a poster grid paid ~0.85 s of worker-thread
+    Python (holding the GIL against the GUI thread) just on that. The
+    environment doesn't change while the app runs, so the answer is
+    memoized per (scheme, host, port, no_proxy). Same semantics as
+    ``Session.merge_environment_settings`` otherwise: system/env proxies,
+    NO_PROXY bypass, REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE, then the
+    session's own settings merged on top."""
+
+    _MEMO_MAX = 256  # distinct logo/poster hosts kept (cleared when full)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._env_proxies: dict[tuple, dict[str, str]] = {}
+
+    def merge_environment_settings(self, url, proxies, stream, verify, cert):  # noqa: D102
+        if not self.trust_env:
+            return super().merge_environment_settings(url, proxies, stream, verify, cert)
+        no_proxy = proxies.get("no_proxy") if proxies is not None else None
+        try:
+            parts = urlsplit(url)
+            key = (parts.scheme, parts.hostname, parts.port, no_proxy)
+        except ValueError:  # malformed port etc.: requests' own path reports it
+            return super().merge_environment_settings(url, proxies, stream, verify, cert)
+        env = self._env_proxies.get(key)
+        if env is None:
+            env = get_environ_proxies(url, no_proxy=no_proxy)
+            # Worker threads share the session: a race only computes twice.
+            if len(self._env_proxies) >= self._MEMO_MAX:
+                self._env_proxies.clear()
+            self._env_proxies[key] = env
+        if proxies is not None:
+            for k, v in env.items():
+                proxies.setdefault(k, v)
+        if verify is True or verify is None:
+            verify = (
+                os.environ.get("REQUESTS_CA_BUNDLE")
+                or os.environ.get("CURL_CA_BUNDLE")
+                or verify
+            )
+        return {
+            "proxies": merge_setting(proxies, self.proxies),
+            "stream": merge_setting(stream, self.stream),
+            "verify": merge_setting(verify, self.verify),
+            "cert": merge_setting(cert, self.cert),
+        }
+
+
 def _make_session() -> requests.Session:
     """A Session with bounded retries and a connection pool sized for the app.
 
@@ -137,6 +192,8 @@ def _make_session() -> requests.Session:
     * Pool: the EPG rows, category loads and VOD pages fan out on the worker
       pool, so allow ~32 kept-alive connections per host instead of urllib3's
       default 10 (beyond which extra connections are opened and thrown away).
+    * Environment (proxies / CA bundle) is resolved once per destination,
+      not per request (see _EnvMemoSession).
     """
     retry = Retry(
         total=3,
@@ -150,7 +207,7 @@ def _make_session() -> requests.Session:
         raise_on_status=False,  # hand back the last response; _api classifies it
         respect_retry_after_header=False,  # a 503 "Retry-After: 600" must not stall us
     )
-    session = requests.Session()
+    session = _EnvMemoSession()
     adapter = HTTPAdapter(pool_connections=4, pool_maxsize=32, max_retries=retry)
     session.mount("http://", adapter)
     session.mount("https://", adapter)

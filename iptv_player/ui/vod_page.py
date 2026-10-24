@@ -23,17 +23,20 @@ frozen dataclasses and can't carry per-user state.
 from __future__ import annotations
 
 import html
+import math
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from functools import lru_cache
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QActionGroup,
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
+    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -43,6 +46,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QGridLayout,
@@ -52,15 +56,18 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QStackedWidget,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
-from . import theme
+from . import motion, theme, widgets
 from .icons import nav_icon, osd_icon, paint_hue_block
-from .textfmt import clean_name, hue_for, initials, quality_of
+from .poster_art import paint_poster_art, poster_pixmap
+from .textfmt import clean_name, initials, quality_of
 
 try:  # shiboken ships with PySide6; guards against touching deleted C++ widgets
     from shiboken6 import isValid as _qt_alive
@@ -75,15 +82,28 @@ _POSTER_RATIO = POSTER_H / POSTER_W
 # — no ragged right edge and no left inset at any window width.
 _TILE_MIN_W, _TILE_MAX_W = 164, 214
 _GRID_HGAP, _GRID_VGAP = 18, 26
-_SECTION_PAD = 36  # library section side padding (design's 36px)
+_SECTION_PAD = theme.PAGE_GUTTER  # library section + banner side padding (V2)
 # Page size of the poster grid. The "All" category can return tens of
 # thousands of titles; building a card (and a poster fetch) for each would
 # freeze the app, so the grid shows MAX_CARDS at a time and grows by another
 # page on "Show more" / scrolling to the bottom. Search and sort always work
 # on the full loaded list.
 MAX_CARDS = 120
+# The grid builds tiles in batches (MediaLibrary._build_step): the viewport's
+# share at once, then at most this many — and roughly this long — per
+# event-loop turn, so no single GUI stall grows with the page size.
+_BUILD_BATCH = 24
+# Tiles sit at the top-left of their (row-pitch tall) grid cells.
+_CELL_ALIGN = Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+_BUILD_BUDGET_S = 0.012
 # Detail-hero synopsis cap (characters, trimmed on a word boundary).
 _SYNOPSIS_CHARS = 420
+# Rich-text line-height (%) of long-form copy. Qt multiplies the font's own
+# line spacing (already ~1.29em), so these land at ~1.6em / ~1.55em (V10).
+_SYNOPSIS_LH = 125
+_EPISODE_PLOT_LH = 120
+# Poster width in the movie detail's "More like this" rail.
+_MORE_W = 168
 # A played-through fraction at/above this counts as finished ("Watched").
 _FINISHED = 0.95
 
@@ -94,6 +114,7 @@ ProgressLookup = Callable[[str, int], "float | None"]
 # fn(series_id) -> id of the episode most recently watched in that series.
 ResumeLookup = Callable[[int], "int | None"]
 _ANY = object()  # set_items(category=...) sentinel: "don't check the category"
+_ACTIVATE_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
 
 def _tinted(token: str, alpha: int) -> QColor:
@@ -170,12 +191,20 @@ def _draw_ambient(p: QPainter, rect: QRectF, pixmap: QPixmap, dpr: float) -> Non
     _draw_cover(p, rect, small, dpr)
 
 
-def _cached_render(widget: QWidget, render: Callable[[QPainter, QRectF, float], None]) -> QPixmap:
+def _cached_render(
+    widget: QWidget, render: Callable[[QPainter, QRectF, float], None],
+    size: QSize | None = None,
+) -> QPixmap:
     """Render ``widget``'s static art once into a DPR-aware pixmap and reuse
     it until the size/DPR changes or the owner drops ``widget._pc_key``
-    (set it to ``None`` whenever the art's inputs change)."""
+    (set it to ``None`` whenever the art's inputs change). ``size`` is the
+    art's box when it is only part of the widget (a poster tile's art above
+    its painted caption); default: the whole widget."""
     dpr = widget.devicePixelRatioF() or 1.0
-    key = (widget.width(), widget.height(), dpr)
+    if size is None:
+        key = (widget.width(), widget.height(), dpr)
+    else:
+        key = (size.width(), size.height(), dpr)
     if getattr(widget, "_pc_key", None) != key or getattr(widget, "_pc_pix", None) is None:
         pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
         pm.setDevicePixelRatio(dpr)
@@ -193,12 +222,49 @@ def _cached_render(widget: QWidget, render: Callable[[QPainter, QRectF, float], 
 class _CachedArt:
     """Mixin for widgets painting through ``_cached_render``: a stylesheet
     change (e.g. the accent colour switched in Settings) drops the cached
-    art so progress bars/glows re-render in the new tokens."""
+    art so progress bars/glows re-render in the new tokens.
+
+    Also the art-arrival fade: ``_art_arrived()`` when a cover/poster loads
+    re-renders the art on the next paint and cross-fades to it from what was
+    on screen (motion.fade_in, ~180 ms, ``update()`` on this widget only —
+    no QGraphicsEffect); ``_blit_art()`` in paintEvent draws it."""
+
+    _ART_FADE_MS = 180
 
     def changeEvent(self, event) -> None:  # noqa: N802
         if event.type() == QEvent.Type.StyleChange:
             self._pc_key = None
         super().changeEvent(event)
+
+    def _art_arrived(self) -> None:
+        shown = getattr(self, "_pc_pix", None) if getattr(self, "_pc_key", None) else None
+        self._pc_key = None
+        fader = getattr(self, "_art_fade", None)
+        if shown is not None and self.isVisible() and not self.visibleRegion().isEmpty():
+            fader = self._art_fade = motion.fade_in(self, self._ART_FADE_MS)
+            self._art_prev = shown if fader.running() else None
+        else:
+            # Nothing of this content on screen yet (cached art delivered
+            # while the page/tile is being filled — show it at once, never
+            # fade it in from black), or hidden / scrolled off / pooled:
+            # nothing to watch, so no animation object and no repaints.
+            if fader is not None:
+                fader.finish()
+            self._art_prev = None
+        self.update()
+
+    def _blit_art(self, p: QPainter, art: QPixmap) -> None:
+        fader = getattr(self, "_art_fade", None)
+        if fader is not None and fader.running():
+            prev = self._art_prev
+            if prev is not None:
+                p.drawPixmap(0, 0, prev)  # e.g. the generative stand-in
+            p.setOpacity(fader.value())
+            p.drawPixmap(0, 0, art)
+            p.setOpacity(1.0)
+            return
+        self._art_prev = None
+        p.drawPixmap(0, 0, art)
 
 
 def _rating_str(rating) -> str:
@@ -416,24 +482,47 @@ class _FitTitle(_WrapLabel):
 
 
 class _HScroll(QScrollArea):
-    """Horizontal rail (genre chips / "More like this"): a plain mouse wheel
-    scrolls it sideways — otherwise mouse-only users can't reach the end."""
+    """Horizontal rail (genre chips / season tabs / cast / "More like
+    this"). Consumes only HORIZONTAL input — a tilt wheel, a touchpad swipe
+    or Shift + wheel; a plain vertical wheel is ignored so it reaches the
+    page, which must keep scrolling wherever the pointer is (V6). Mouse users
+    page it with the hover paddles (``_rail_chrome``)."""
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         bar = self.horizontalScrollBar()
-        delta = event.angleDelta()
-        if bar.maximum() > 0 and delta.x() == 0 and delta.y() != 0:
-            bar.setValue(bar.value() - delta.y())
+        pixel, angle = event.pixelDelta(), event.angleDelta()
+        if not pixel.isNull() and abs(pixel.x()) > abs(pixel.y()):
+            dx = pixel.x()  # touchpad swipe: already in pixels
+        elif abs(angle.x()) > abs(angle.y()):
+            dx = angle.x()  # tilt wheel
+        elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            dx = angle.y()
+        else:
+            dx = 0
+        if dx and bar.maximum() > bar.minimum():
+            bar.setValue(bar.value() - dx)
             event.accept()
             return
-        super().wheelEvent(event)
+        event.ignore()
+
+
+def _rail_chrome(scroll: QScrollArea, center_y: int | None = None) -> None:
+    """Carousel chrome for a horizontal rail (V6/S10): no scrollbar, hover
+    paddles + a right-edge fade (``widgets.attach_row_paddles``, centred on
+    ``center_y`` px from the top — e.g. the middle of the poster art — or the
+    rail's middle), eased tilt/Shift-wheel notches, and never a Tab stop
+    itself (its chips/tiles are)."""
+    scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    paddles = widgets.attach_row_paddles(scroll)
+    if center_y is not None:
+        paddles.set_center_y(center_y)
+    motion.install_smooth_scroll(scroll, Qt.Orientation.Horizontal)
 
 
 def _star_path(cx: float, cy: float, outer: float) -> QPainterPath:
     """A filled five-point star. Drawn, never the U+2605 glyph — neither
     bundled font has it, so the text star rendered as a tofu box."""
-    import math
-
     inner = outer * 0.48
     path = QPainterPath()
     for i in range(10):
@@ -531,21 +620,58 @@ def _clear_layout(layout, keep: tuple = ()) -> None:
 #  full-bleed heroes) a legibility scrim. Centralised here so every hero/card
 #  in this file paints identically instead of drifting apart.
 # --------------------------------------------------------------------------- #
+# One seamless period of the stripe texture per (spacing, alpha, dpr, colour)
+# — a handful of entries in practice (three call sites x the screens' DPRs).
+_STRIPE_BRUSHES: dict[tuple, QBrush] = {}
+
+
+def _stripe_brush(spacing: int, alpha: int, dpr: float) -> QBrush:
+    """A texture brush holding ONE period of the diagonal hairlines, in
+    DEVICE pixels: lines ``spacing`` px apart running ~30deg off vertical
+    (top-left to bottom-right). The period is rounded to whole device pixels
+    so the tile repeats without a seam — the angle moves by under a degree
+    versus the old per-line stroke."""
+    color = _tinted(theme.TEXT_HI, alpha)
+    key = (spacing, alpha, round(dpr, 3), color.rgba())
+    brush = _STRIPE_BRUSHES.get(key)
+    if brush is None:
+        s = spacing * dpr
+        w = max(2, round(s / math.cos(math.radians(30))))  # horizontal period
+        h = max(2, round(s / math.sin(math.radians(30))))  # vertical period
+        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        tp = QPainter(img)
+        tp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(color)
+        pen.setWidthF(dpr)
+        tp.setPen(pen)
+        # Over one vertical period a line drifts exactly one horizontal
+        # period, so these three are every line crossing the tile (the outer
+        # two only graze its corners — drawn so the antialiasing wraps).
+        for k in (-1, 0, 1):
+            tp.drawLine(QPointF(k * w, 0), QPointF(k * w + w, h))
+        tp.end()
+        brush = QBrush(img)
+        _STRIPE_BRUSHES[key] = brush
+    return brush
+
+
 def _diagonal_stripe(p: QPainter, rect: QRectF, spacing: int = 14, alpha: int = 13) -> None:
     """A barely-there repeating diagonal hairline texture (never a fake photo —
-    see DESIGN.md), approximating the design's ``repeating-linear-gradient``."""
+    see DESIGN.md), approximating the design's ``repeating-linear-gradient``.
+
+    One fill with a pre-rendered texture (``_stripe_brush``), anchored to
+    ``rect``'s top-left: ~1 ms for a full-width banner, where stroking each
+    hairline cost hundreds of ms on a wide hero. The fill runs in device
+    pixels (painter scaled by 1/dpr) so the tile maps 1:1 and stays crisp."""
+    device = p.device()
+    dpr = (device.devicePixelRatioF() if device is not None else 1.0) or 1.0
+    brush = _stripe_brush(spacing, alpha, dpr)
     p.save()
-    p.setClipRect(rect, Qt.ClipOperation.IntersectClip)
-    pen = QPen(_tinted(theme.TEXT_HI, alpha))
-    pen.setWidthF(1.0)
-    p.setPen(pen)
-    p.translate(rect.center())
-    p.rotate(-30)
-    span = int(rect.width() + rect.height())
-    x = -span
-    while x < span:
-        p.drawLine(QPointF(x, -span), QPointF(x, span))
-        x += spacing
+    p.scale(1 / dpr, 1 / dpr)
+    dev = QRectF(rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr)
+    p.setBrushOrigin(dev.topLeft())
+    p.fillRect(dev, brush)
     p.restore()
 
 
@@ -646,18 +772,170 @@ def _paint_hero_backdrop(
 
 
 # --------------------------------------------------------------------------- #
-class PosterCard(_CachedArt, QFrame):
-    """The poster art box only: cover art if it loaded, else a per-title-hue
-    gradient block (never a fake cover — see DESIGN.md) with a quality chip,
-    a plain (unboxed) rating readout and, when the host reports a
-    continue-watching fraction, a bottom progress bar. The name/year·genre
-    caption is drawn by the sibling ``PosterTile`` *below* this box, matching
-    the design's ``poster()`` layout.
+#  Poster art + chrome painters (shared by PosterCard and PosterTile)
+# --------------------------------------------------------------------------- #
+def _render_poster(
+    p: QPainter, rect: QRectF, dpr: float, poster: QPixmap | None, name: str,
+    rating: str, progress: float | None, quality: str | None,
+) -> None:
+    """The static poster art box (rendered once into a cached pixmap): cover
+    art if it loaded, else the generative stand-in (never a fake cover — see
+    DESIGN.md), the quality chip, a plain (unboxed) rating readout and, when
+    the host reports a continue-watching fraction, a bottom progress bar.
+    ``rect`` starts at the origin (it is the cached pixmap's own box)."""
+    w, h = rect.width(), rect.height()
+    path = QPainterPath()
+    path.addRoundedRect(rect, 12, 12)
+    p.save()
+    p.setClipPath(path)
+    if poster is not None and not poster.isNull():
+        _draw_cover(p, rect, poster, dpr)
+    else:
+        paint_poster_art(p, rect, name)
+    if rating or progress is not None:
+        scrim_h = 60
+        scrim = QLinearGradient(0, h - scrim_h, 0, h)
+        scrim.setColorAt(0.0, _tinted(theme.APP_BG, 0))
+        scrim.setColorAt(1.0, _tinted(theme.APP_BG, 217))
+        p.fillRect(QRectF(0, h - scrim_h, w, scrim_h), QBrush(scrim))
+    if progress is not None and progress > 0:
+        p.fillRect(QRectF(0, h - 4, w, 4), _tinted(theme.WHITE, 51))
+        p.fillRect(QRectF(0, h - 4, w * progress, 4), QColor(theme.ACCENT))
+    p.restore()
+    if quality:
+        _paint_quality_chip(p, w, quality)
+    if rating:
+        _paint_rating_readout(p, 10, h - (13 if progress else 10), rating)
+    p.setPen(QPen(_tinted(theme.WHITE, 22), 1))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
 
-    Everything static renders once into a cached pixmap (``_render``);
-    ``paintEvent`` only blits it plus the hover/pressed chrome, so scrolling a
-    grid of loaded posters never resamples artwork. Hover/press state is
-    driven by the owning ``PosterTile`` (the whole tile is the hit target)."""
+
+def _paint_quality_chip(p: QPainter, width: float, quality: str) -> None:
+    # Signal colours per DESIGN.md: 4K -> GOLD, HD/FHD -> OK green.
+    text = "4K" if quality == "4k" else "HD"
+    color = theme.GOLD if quality == "4k" else theme.OK
+    p.setFont(theme.track(theme.mono(9, QFont.Weight.Bold), 1))
+    w = p.fontMetrics().horizontalAdvance(text) + 14
+    rect = QRectF(width - 9 - w, 9, w, 18)
+    path = QPainterPath()
+    path.addRoundedRect(rect, 6, 6)
+    p.fillPath(path, _tinted(theme.APP_BG, 190))
+    p.setPen(QPen(_tinted(color, 110), 1))
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+    p.setPen(QColor(color))
+    p.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
+
+
+def _paint_rating_readout(p: QPainter, x: float, bottom: float, rating: str) -> None:
+    """Drawn star + mono number, no pill background (the design floats this
+    straight over the bottom scrim — unlike the quality chip)."""
+    p.setFont(theme.mono(11, QFont.Weight.Bold))
+    fm = p.fontMetrics()
+    line = QRectF(x, bottom - fm.height(), 120, fm.height())
+    star = 12
+    _paint_star(p, x + star / 2, line.center().y(), star, theme.RATING)
+    p.setPen(QColor(theme.WHITE))
+    p.drawText(
+        line.adjusted(star + 5, 0, 0, 0),
+        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+        rating,
+    )
+
+
+def _paint_poster_chrome(p: QPainter, rect: QRectF, pressed: bool, ring: str) -> None:
+    """Hover / pressed / keyboard-focus chrome over a poster's art box: a
+    violet wash (darker when pressed), a 2px ``ring`` and the centred play
+    disc (the design's poster hover affordance). ``p`` must antialias."""
+    path = QPainterPath()
+    path.addRoundedRect(rect, 12, 12)
+    p.fillPath(path, _tinted(theme.APP_BG, 70) if pressed else _tinted(theme.ACCENT, 26))
+    p.setPen(QPen(QColor(ring), 2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 11, 11)
+    d = max(40.0, min(62.0, rect.width() * 0.36))
+    c = QPointF(rect.center().x(), rect.top() + rect.height() * 0.42)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_tinted(theme.APP_BG, 90))
+    p.drawEllipse(c + QPointF(0, 4), d / 2 + 2, d / 2 + 2)
+    p.setBrush(_tinted(theme.TEXT_HI, 242))
+    p.drawEllipse(c, d / 2, d / 2)
+    tri = d * 0.36
+    p.setBrush(QColor(theme.APP_BG))
+    p.drawPolygon(QPolygonF([
+        QPointF(c.x() - tri * 0.38, c.y() - tri * 0.55),
+        QPointF(c.x() - tri * 0.38, c.y() + tri * 0.55),
+        QPointF(c.x() + tri * 0.62, c.y()),
+    ]))
+
+
+# Caption look of the painted poster tiles, read from the QSS (see
+# ``_caption_style``) once per UI font family.
+_CAPTION_STYLE: dict[str, tuple] = {}
+
+
+def _caption_style() -> tuple[QFont, int, QFont, int]:
+    """(name font, name line height, meta font, meta line height) of the
+    poster caption — taken from two probe labels polished by the app style
+    sheet (``#PosterName`` / ``#PosterMeta``), so the painted caption keeps
+    exactly the family/size/weight and line box the old label pair had."""
+    key = theme.UI_FONT
+    style = _CAPTION_STYLE.get(key)
+    if style is None:
+        parts: list = []
+        for object_name in ("PosterName", "PosterMeta"):
+            probe = QLabel("Ag")
+            probe.setObjectName(object_name)
+            probe.ensurePolished()
+            parts += [QFont(probe.font()), probe.sizeHint().height()]
+        style = tuple(parts)
+        app = QApplication.instance()
+        if app is not None and app.styleSheet():  # only once themed
+            _CAPTION_STYLE[key] = style
+    return style
+
+
+def _tile_height(width: int) -> int:
+    """Full height of a ``PosterTile`` (art + gap + name + gap + meta) at
+    ``width`` — also the skeleton's footprint and the grid's row pitch."""
+    _nf, name_h, _mf, meta_h = _caption_style()
+    return (
+        round(width * _POSTER_RATIO) + PosterTile._NAME_GAP + name_h
+        + PosterTile._META_GAP + meta_h
+    )
+
+
+_GLOW_NAME = "PosterHoverGlow"
+
+
+def _hover_glow(host: QWidget) -> QWidget:
+    """The ONE accent glow a tile host shows under its hovered poster — an
+    invisible, mouse-transparent anchor carrying a ``theme.add_shadow``
+    underlay (a cached pre-blurred pixmap), moved under whichever tile is
+    hot. Replaces a per-card QGraphicsDropShadowEffect, which re-rendered
+    the hovered card offscreen on every repaint (e.g. each scroll step)."""
+    glow = host.findChild(QWidget, _GLOW_NAME, Qt.FindChildOption.FindDirectChildrenOnly)
+    if glow is None:
+        glow = QWidget(host)
+        glow.setObjectName(_GLOW_NAME)
+        glow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        glow.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        glow.hide()
+    if glow.property("accent") != theme.ACCENT:  # first use / accent switched
+        glow.setProperty("accent", theme.ACCENT)
+        theme.add_shadow(glow, blur=30, y=0, alpha=95, radius=12, color=theme.ACCENT)
+    return glow
+
+
+# --------------------------------------------------------------------------- #
+class PosterCard(_CachedArt, QFrame):
+    """The poster art box only (``_render_poster``) — kept for standalone use;
+    the library grid and rails use the self-painting ``PosterTile``, which
+    draws this same art plus the caption below it.
+
+    Everything static renders once into a cached pixmap; ``paintEvent`` only
+    blits it plus the hover/pressed chrome, so scrolling never resamples
+    artwork."""
 
     clicked = Signal(object)
 
@@ -670,8 +948,6 @@ class PosterCard(_CachedArt, QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._item = item
         self._poster: QPixmap | None = None
-        self._hue = hue_for(item.name)
-        self._initials = initials(item.name)
         self._quality = quality_of(item.name)
         self._rating = _rating_str(getattr(item, "rating", None))
         self._progress = progress
@@ -719,8 +995,7 @@ class PosterCard(_CachedArt, QFrame):
             return
         if pixmap is not None and not pixmap.isNull():
             self._poster = pixmap
-            self._pc_key = None
-            self.update()
+            self._art_arrived()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         # Standalone use (no PosterTile parent handling clicks).
@@ -732,141 +1007,141 @@ class PosterCard(_CachedArt, QFrame):
 
     # -- painting -------------------------------------------------------- #
     def _render(self, p: QPainter, rect: QRectF, dpr: float) -> None:
-        w, h = rect.width(), rect.height()
-        path = QPainterPath()
-        path.addRoundedRect(rect, 12, 12)
-        p.save()
-        p.setClipPath(path)
-        if self._poster is not None and not self._poster.isNull():
-            _draw_cover(p, rect, self._poster, dpr)
-        else:
-            _paint_art_block(p, rect, self._hue, self._initials, max(24, round(38 * w / POSTER_W)))
-        if self._rating or self._progress is not None:
-            scrim_h = 60
-            scrim = QLinearGradient(0, h - scrim_h, 0, h)
-            scrim.setColorAt(0.0, _tinted(theme.APP_BG, 0))
-            scrim.setColorAt(1.0, _tinted(theme.APP_BG, 217))
-            p.fillRect(QRectF(0, h - scrim_h, w, scrim_h), QBrush(scrim))
-        if self._progress is not None and self._progress > 0:
-            p.fillRect(QRectF(0, h - 4, w, 4), _tinted(theme.WHITE, 51))
-            p.fillRect(QRectF(0, h - 4, w * self._progress, 4), QColor(theme.ACCENT))
-        p.restore()
-        if self._quality:
-            self._quality_chip(p, w)
-        if self._rating:
-            self._rating_readout(p, 10, h - (13 if self._progress else 10))
-        p.setPen(QPen(_tinted(theme.WHITE, 22), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        _render_poster(
+            p, rect, dpr, self._poster, self._item.name,
+            self._rating, self._progress, self._quality,
+        )
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.drawPixmap(0, 0, _cached_render(self, self._render))
+        self._blit_art(p, _cached_render(self, self._render))
         if self._hot or self._pressed:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            rect = QRectF(self.rect())
-            path = QPainterPath()
-            path.addRoundedRect(rect, 12, 12)
-            if self._pressed:
-                p.fillPath(path, _tinted(theme.APP_BG, 70))
-                pen = QPen(QColor(theme.ACCENT), 2)
-            else:
-                p.fillPath(path, _tinted(theme.WHITE, 16))  # subtle brighten
-                pen = QPen(_tinted(theme.ACCENT_HI, 230), 2)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 11, 11)
+            _paint_poster_chrome(p, QRectF(self.rect()), self._pressed, theme.ACCENT)
         p.end()
 
-    def _quality_chip(self, p: QPainter, width: float) -> None:
-        # Signal colours per DESIGN.md: 4K -> GOLD, HD/FHD -> OK green.
-        text = "4K" if self._quality == "4k" else "HD"
-        color = theme.GOLD if self._quality == "4k" else theme.OK
-        p.setFont(theme.track(theme.mono(9, QFont.Weight.Bold), 1))
-        w = p.fontMetrics().horizontalAdvance(text) + 14
-        rect = QRectF(width - 9 - w, 9, w, 18)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 6, 6)
-        p.fillPath(path, _tinted(theme.APP_BG, 190))
-        p.setPen(QPen(_tinted(color, 110), 1))
-        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
-        p.setPen(QColor(color))
-        p.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
 
-    def _rating_readout(self, p: QPainter, x: float, bottom: float) -> None:
-        """Drawn star + mono number, no pill background (the design floats
-        this straight over the bottom scrim — unlike the quality chip)."""
-        p.setFont(theme.mono(11, QFont.Weight.Bold))
-        fm = p.fontMetrics()
-        line = QRectF(x, bottom - fm.height(), 120, fm.height())
-        star = 12
-        _paint_star(p, x + star / 2, line.center().y(), star, theme.RATING)
-        p.setPen(QColor(theme.WHITE))
-        p.drawText(
-            line.adjusted(star + 5, 0, 0, 0),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            self._rating,
-        )
+class PosterTile(_CachedArt, QWidget):
+    """One self-painting library/rail tile: the poster art box
+    (``_render_poster``, cached into a DPR-aware pixmap) with the name and
+    year·genre caption painted *below* it — the design's ``poster()`` layout
+    — plus the hover / pressed / keyboard-focus chrome.
 
+    A single widget on purpose: a library page holds hundreds of these, and
+    the old card + two-label composite cost four QSS-polished widgets and a
+    dozen elide passes per tile. The caption keeps the ``#PosterName`` /
+    ``#PosterMeta`` QSS look (``_caption_style``), elides by real font
+    metrics once per width/text change, and shows the full text as a tooltip
+    only when it was cut (computed on the ToolTip event itself).
 
-class PosterTile(QWidget):
-    """``PosterCard`` plus the name / year·genre caption *below* it — split
-    into two widgets because the design's ``poster()`` layout keeps that text
-    outside the art box. The whole tile (art + caption) is the hit target and
-    owns hover/pressed state: the card gets a painted accent ring + brighten,
-    a soft accent glow lifts it off the page, and the name turns accent."""
+    The whole tile is the hit target: hover/press paints an accent ring +
+    wash + play disc over the art, turns the name accent and lifts the art
+    with the host's shared accent glow (``_hover_glow``). Keyboard: Tab
+    focus shows the same chrome with an ACCENT_HI ring, Enter/Space opens."""
 
     clicked = Signal(object)
+
+    _NAME_GAP, _META_GAP = 9, 2  # art -> name, name -> meta (design spacing)
+    _TEXT_FLAGS = int(
+        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
+    )
 
     def __init__(
         self, item, logo_loader: _LoaderT | None = None, parent=None,
         progress: float | None = None, width: int = POSTER_W,
     ) -> None:
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setObjectName("PosterTile")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # see _force_ltr
         self._item = item
+        self._poster: QPixmap | None = None
+        self._name_full = clean_name(item.name)
+        self._meta_full = _meta_line(item)
+        self._quality = quality_of(item.name)
+        self._rating = _rating_str(getattr(item, "rating", None))
+        self._progress = progress
+        self._hot = False
         self._pressed = False
-        self.card = PosterCard(item, logo_loader, progress=progress, width=width)
-        self._name = _ElideLabel(clean_name(item.name))
-        self._name.setObjectName("PosterName")
-        self._meta = _ElideLabel(_meta_line(item))
-        self._meta.setObjectName("PosterMeta")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        lay.addWidget(self.card)
-        lay.addSpacing(9)
-        lay.addWidget(self._name)
-        lay.addSpacing(2)
-        lay.addWidget(self._meta)
+        self._glow: QWidget | None = None
+        self._pc_key = None
+        self._cap_key = None
+        self._name_shown = self._meta_shown = ""
+        self._card_h = 0
         self.set_tile_width(width)
+        loader = _art_loader(logo_loader)
+        icon = getattr(item, "icon", None)
+        if icon and loader:
+            loader(icon, lambda pix, it=item: self._set_poster(pix, it))
 
     @property
     def item(self):
         return self._item
 
+    # -- state ----------------------------------------------------------- #
     def set_item(self, item) -> None:
+        """Swap in a fresh model object for the same title (a category reload
+        yields new objects with the same id) without re-rendering art."""
         self._item = item
-        self.card.set_item(item)
+        rating = _rating_str(getattr(item, "rating", None))
+        if rating != self._rating:
+            self._rating = rating
+            self._pc_key = None
+            self.update()
+        name, meta = clean_name(item.name), _meta_line(item)
+        if (name, meta) != (self._name_full, self._meta_full):
+            self._name_full, self._meta_full = name, meta
+            self._cap_key = None
+            self.update()
 
     def set_tile_width(self, width: int) -> None:
-        self.setFixedWidth(width)
-        self.card.set_card_width(width)
+        card_h = round(width * _POSTER_RATIO)
+        height = _tile_height(width)
+        if (width, height) != (self.width(), self.height()) or card_h != self._card_h:
+            self._card_h = card_h
+            self.setFixedSize(width, height)
 
     def set_progress(self, progress: float | None) -> None:
-        self.card.set_progress(progress)
+        if progress != self._progress:
+            self._progress = progress
+            self._pc_key = None
+            self.update()
+
+    def _set_poster(self, pixmap: QPixmap, item=None) -> None:
+        # The art arrives asynchronously; this tile may have been deleted
+        # (grid evicted) or re-targeted since, so bail if so.
+        if not _qt_alive(self) or (
+            item is not None and getattr(item, "icon", None) != getattr(self._item, "icon", None)
+        ):
+            return
+        if pixmap is not None and not pixmap.isNull():
+            self._poster = pixmap
+            self._art_arrived()
 
     def _set_hot(self, hot: bool) -> None:
-        self.card.set_hot(hot, self._pressed and hot)
-        if bool(self._name.property("hot")) != hot:
-            self._name.setProperty("hot", hot)
-            _repolish(self._name)
-        if hot and self.card.graphicsEffect() is None:
-            theme.add_glow(self.card, theme.ACCENT, blur=30, alpha=95)
-        elif not hot and self.card.graphicsEffect() is not None:
-            self.card.setGraphicsEffect(None)
+        if hot != self._hot:
+            self._hot = hot
+            self.update()
+        self._show_glow(hot)
 
+    def _glow_rect(self) -> QRect:
+        return QRect(self.x(), self.y(), self.width(), self._card_h)
+
+    def _show_glow(self, show: bool) -> None:
+        host = self.parentWidget()
+        if show and host is not None and self.isVisible():
+            glow = _hover_glow(host)
+            glow.setGeometry(self._glow_rect())
+            glow.stackUnder(self)
+            glow.show()
+            self._glow = glow
+        elif self._glow is not None:
+            glow, self._glow = self._glow, None
+            if _qt_alive(glow) and glow.geometry() == self._glow_rect():
+                glow.hide()  # still ours (no other tile took it since)
+
+    # -- events ---------------------------------------------------------- #
     def enterEvent(self, event) -> None:  # noqa: N802
         self._set_hot(True)
         super().enterEvent(event)
@@ -882,10 +1157,16 @@ class PosterTile(QWidget):
         self._set_hot(False)
         super().hideEvent(event)
 
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        if self._glow is not None:  # re-laid out while hovered
+            self._show_glow(True)
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self._pressed = True
             self._set_hot(True)
+            self.update()
             event.accept()  # become the mouse grabber so the release lands here
             return
         super().mousePressEvent(event)
@@ -894,11 +1175,94 @@ class PosterTile(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             inside = self.rect().contains(event.position().toPoint())
             self._pressed = False
+            self.update()
             self._set_hot(inside)
             if inside:
                 self.clicked.emit(self._item)
                 return
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in _ACTIVATE_KEYS and not event.isAutoRepeat():
+            event.accept()
+            self.clicked.emit(self._item)
+            return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.update()
+
+    def event(self, event) -> bool:  # noqa: A003 - Qt override
+        if event.type() == QEvent.Type.ToolTip:
+            # Full text only when the painted line was elided, and only over
+            # that line (the old label pair's behaviour) — computed here, not
+            # on every elide.
+            self._ensure_caption()
+            _nf, name_h, _mf, _mh = _caption_style()
+            y = event.pos().y()
+            name_top = self._card_h + self._NAME_GAP
+            meta_top = name_top + name_h + self._META_GAP
+            tip = ""
+            if name_top <= y < name_top + name_h and self._name_shown != self._name_full:
+                tip = self._name_full
+            elif y >= meta_top and self._meta_shown != self._meta_full:
+                tip = self._meta_full
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, self)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().event(event)
+
+    # -- painting -------------------------------------------------------- #
+    def _ensure_caption(self) -> None:
+        name_font, _nh, meta_font, _mh = _caption_style()
+        key = (self.width(), self._name_full, self._meta_full, name_font.key(), meta_font.key())
+        if key != self._cap_key:
+            self._cap_key = key
+            elide = Qt.TextElideMode.ElideRight
+            self._name_shown = QFontMetrics(name_font).elidedText(self._name_full, elide, self.width())
+            self._meta_shown = QFontMetrics(meta_font).elidedText(self._meta_full, elide, self.width())
+
+    def _render(self, p: QPainter, rect: QRectF, dpr: float) -> None:
+        _render_poster(
+            p, rect, dpr, self._poster, self._item.name,
+            self._rating, self._progress, self._quality,
+        )
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        w, card_h = self.width(), self._card_h
+        focus = theme.focus_visible(self)
+        p = QPainter(self)
+        clip = event.rect()
+        if clip.top() < card_h:
+            self._blit_art(p, _cached_render(self, self._render, QSize(w, card_h)))
+            if self._hot or self._pressed or focus:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                _paint_poster_chrome(
+                    p, QRectF(0, 0, w, card_h), self._pressed,
+                    theme.ACCENT_HI if focus else theme.ACCENT,
+                )
+        if clip.bottom() >= card_h:
+            self._ensure_caption()
+            name_font, name_h, meta_font, meta_h = _caption_style()
+            y = card_h + self._NAME_GAP
+            p.setFont(name_font)
+            hot = self._hot or self._pressed or focus
+            p.setPen(QColor(theme.ACCENT_HI if hot else theme.TEXT_HI))
+            p.drawText(QRect(0, y, w, name_h), self._TEXT_FLAGS, self._name_shown)
+            p.setFont(meta_font)
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(
+                QRect(0, y + name_h + self._META_GAP, w, meta_h), self._TEXT_FLAGS, self._meta_shown
+            )
+        p.end()
 
 
 class _SkeletonTile(QWidget):
@@ -911,7 +1275,7 @@ class _SkeletonTile(QWidget):
         self.set_tile_width(width)
 
     def set_tile_width(self, width: int) -> None:
-        self.setFixedSize(width, round(width * _POSTER_RATIO) + 44)
+        self.setFixedSize(width, _tile_height(width))
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -976,7 +1340,7 @@ class _FeaturedBanner(_CachedArt, QFrame):
         # violet-gradient HeroResume used by the Movie/Series *detail* pages).
         self._play = QPushButton(f"  {play_label}")
         self._play.setObjectName("WatchBtn")
-        self._play.setIcon(osd_icon("play", theme.APP_BG, 14))
+        self._play.setIcon(osd_icon("play", theme.WHITE, 14))
         self._play.setCursor(Qt.CursorShape.PointingHandCursor)
         self._play.clicked.connect(lambda: self._item and self.play_requested.emit(self._item))
         self._details = QPushButton("  Details")
@@ -1034,8 +1398,7 @@ class _FeaturedBanner(_CachedArt, QFrame):
             return
         if pixmap is not None and not pixmap.isNull():
             self._backdrop = pixmap
-            self._pc_key = None
-            self.update()
+            self._art_arrived()  # cross-fade from the stand-in art
 
     def _fill_meta(self, item) -> None:
         """Rebuild the meta row's segments (rating · year · genre) — matches
@@ -1075,23 +1438,44 @@ class _FeaturedBanner(_CachedArt, QFrame):
         self._pc_key = None  # re-render at the new size on next paint
 
     def _render(self, p: QPainter, rect: QRectF, dpr: float) -> None:
-        _paint_hero_backdrop(p, rect, self._backdrop, dpr, poster_inset=True)
+        art = self._backdrop
+        if art is None and self._item is not None:
+            art = poster_pixmap(self._item.name)  # designed stand-in for a missing cover
+        _paint_hero_backdrop(p, rect, art, dpr, poster_inset=True)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         # Full-bleed, edge-to-edge — no border/rounding, matching the design's
         # moviesBrowse()/seriesBrowse() hero (unlike a floating card).
         p = QPainter(self)
-        p.drawPixmap(0, 0, _cached_render(self, self._render))
+        self._blit_art(p, _cached_render(self, self._render))
         p.end()
 
 
 # --------------------------------------------------------------------------- #
+class _GutterBar(QScrollBar):
+    """The library page's vertical scrollbar, shown ALWAYS so the header,
+    chip rail and grid never jump sideways by its width when a search or a
+    short category stops the page from overflowing (S9). With nothing to
+    scroll it paints nothing (the QSS track is transparent, but the handle
+    would fill the whole groove), so the idle gutter is invisible."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self.maximum() > self.minimum():
+            super().paintEvent(event)
+
+
 class MediaLibrary(QWidget):
     """Featured banner + genre chips + responsive poster grid (movies or series).
 
     States: *loading* (skeleton tiles, "Loading…" count) until ``set_items``
     arrives; *ready* (grid, or an explanatory empty/no-results panel); and
-    *error* via ``set_load_error``. The count label is never blank."""
+    *error* via ``set_load_error``. The count label is never blank.
+
+    The grid never builds a page of tiles in one go: ``_show_items`` reuses
+    pooled tiles, creates the missing ones for the viewport immediately and
+    the rest ``_BUILD_BATCH`` per event-loop turn (``_build_step``), so a
+    category load, "Show more", a search or a sort never freezes the window.
+    A newer view cancels an unfinished build (generation counter)."""
 
     item_chosen = Signal(object)
     category_chosen = Signal(object)  # category id, or None for "All"
@@ -1119,8 +1503,13 @@ class MediaLibrary(QWidget):
         self._items: list = []               # current (sorted+filtered) view
         self._limit = MAX_CARDS
         self._tiles: dict[tuple, PosterTile] = {}  # reusable, keyed by (id, name, nth copy)
-        self._shown: list[QWidget] = []
+        # Grid cells in order; None = a tile still queued by the build.
+        self._shown: list[QWidget | None] = []
+        self._placed_geom: tuple | None = None  # (cols, tile width) _shown was placed at
+        self._build_gen = 0                     # bumps on every new view: cancels old builds
+        self._build_queue: list[tuple] = []     # (cell, key, item), next one LAST
         self._skeletons: list[_SkeletonTile] = []
+        self._grid_rows = 0  # rows given a minimum height by _place
         self._cols = 0
         self._tile_w = POSTER_W
         self._state = "loading"
@@ -1143,19 +1532,22 @@ class MediaLibrary(QWidget):
         self._chip_host = chip_host
         # Genre chips can be many and long (provider category names); a single
         # row would crush them to nothing. Scroll horizontally so each keeps its
-        # natural width, matching the redesign's chip rail.
+        # natural width, matching the redesign's chip rail — no scrollbar: hover
+        # paddles + an edge fade (V6), Tab moves through the chips themselves.
         self._chip_scroll = _HScroll()
         self._chip_scroll.setObjectName("ChipScroll")
         self._chip_scroll.setWidgetResizable(True)
         self._chip_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._chip_scroll.setFixedHeight(48)
-        self._chip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._chip_scroll.setFixedHeight(40)
         self._chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._chip_scroll.setWidget(chip_host)
+        _rail_chrome(self._chip_scroll)
 
         self._grid = QGridLayout()
         self._grid.setHorizontalSpacing(_GRID_HGAP)
-        self._grid.setVerticalSpacing(_GRID_VGAP)
+        # Row gap is part of each row's pinned minimum height (see _place),
+        # not layout spacing: empty rows get no spacing in a QGridLayout.
+        self._grid.setVerticalSpacing(0)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         grid_host = QWidget()
@@ -1175,14 +1567,13 @@ class MediaLibrary(QWidget):
         # Library search: filters the whole loaded list (not just the visible
         # page of cards). Debounced; filtering is a substring test over
         # precomputed keys and the grid reuses its tiles, so it stays snappy
-        # on 40k-title catalogues.
+        # on 40k-title catalogues. Fixed width: the box must not breathe with
+        # the count label's text (S9).
         self._search = QLineEdit()
         self._search.setObjectName("LibrarySearch")
         self._search.setPlaceholderText(f"Search {self._noun}…")
         self._search.setClearButtonEnabled(True)
-        self._search.setMinimumWidth(160)
-        self._search.setMaximumWidth(260)
-        self._search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._search.setFixedWidth(220)
         self._search.addAction(
             nav_icon("search", theme.TEXT_DIM, 14),
             QLineEdit.ActionPosition.LeadingPosition,
@@ -1227,34 +1618,11 @@ class MediaLibrary(QWidget):
         )
         head_row.addWidget(self._sort_btn)
 
-        # Empty / no-results / error panel (replaces the grid when it has
-        # nothing to show — the page must never be a silent void).
-        self._empty = QFrame()
-        self._empty.setObjectName("LibraryEmpty")
-        ev = QVBoxLayout(self._empty)
-        ev.setContentsMargins(24, 48, 24, 48)
-        ev.setSpacing(8)
-        self._empty_icon = QLabel()
-        self._empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_title = QLabel("")
-        self._empty_title.setObjectName("EmptyTitle")
-        self._empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_title.setWordWrap(True)
-        self._empty_hint = QLabel("")
-        self._empty_hint.setObjectName("EmptyHint")
-        self._empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_hint.setWordWrap(True)
-        self._empty_btn = QPushButton("")
-        self._empty_btn.setObjectName("LibraryEmptyBtn")
-        self._empty_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._empty_btn.clicked.connect(self._on_empty_action)
+        # Empty / no-results / error state in place of the grid (the page must
+        # never be a silent void) — the app's one EmptyState composition (V13).
+        self._empty = widgets.EmptyState(None, "", "", None)
+        self._empty.action_clicked.connect(self._on_empty_action)
         self._empty_action = None
-        ev.addWidget(self._empty_icon)
-        ev.addSpacing(6)
-        ev.addWidget(self._empty_title)
-        ev.addWidget(self._empty_hint)
-        ev.addSpacing(10)
-        ev.addWidget(self._empty_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         self._empty.setVisible(False)
 
         # "Show more" — the grid shows MAX_CARDS at a time; this (and simply
@@ -1265,8 +1633,9 @@ class MediaLibrary(QWidget):
         self._more_btn.clicked.connect(self._show_more)
         self._more_btn.setVisible(False)
 
-        # The library section (header/chips/grid) gets the design's 36px side
-        # padding; the banner above stays full-bleed (no side padding).
+        # The library section (header/chips/grid) sits on the page gutter
+        # (theme.PAGE_GUTTER, shared by every sidebar page); the banner above
+        # stays full-bleed (its text column uses the same gutter).
         section = QVBoxLayout()
         section.setContentsMargins(_SECTION_PAD, 22, _SECTION_PAD, 28)
         section.setSpacing(0)
@@ -1291,12 +1660,16 @@ class MediaLibrary(QWidget):
 
         self._scroll = QScrollArea()
         self._scroll.setObjectName("DashScroll")
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # layout only, never a Tab stop
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBar(_GutterBar(Qt.Orientation.Vertical))
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._scroll.setWidget(inner)
         self._scroll.viewport().installEventFilter(self)
         self._scroll.verticalScrollBar().valueChanged.connect(self._maybe_autoload)
+        motion.install_smooth_scroll(self._scroll)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(self._scroll)
@@ -1339,30 +1712,27 @@ class MediaLibrary(QWidget):
         # Force the row to keep its full width so the scroll area scrolls
         # horizontally instead of compressing the chips into the viewport.
         self._chip_host.setMinimumWidth(total + 8)
+        self._fix_tab_order()
 
     def set_loading(self) -> None:
         """Show the loading state (skeleton grid) until ``set_items``."""
         self._state = "loading"
+        self._cancel_build()
         self._count.setText("Loading…")
         self._empty.setVisible(False)
         self._more_btn.setVisible(False)
-        self._fit_columns()
-        want = max(self._cols * 2, 4)
-        while len(self._skeletons) < want:
-            sk = _SkeletonTile(self._tile_w)
-            sk.setParent(self._grid_host)
-            self._skeletons.append(sk)
-        self._place(self._skeletons[:want])
+        self._place_skeletons()
 
     def set_load_error(self, message: str = "") -> None:
         """The fetch for the current category failed — show a retry panel
         instead of pretending the category is empty."""
         self._state = "error"
+        self._cancel_build()
         self._count.setText("Unavailable")
         self._place([])
         self._more_btn.setVisible(False)
         self._show_empty(
-            "warning",
+            "info",
             f"Couldn't load {self._noun}",
             message or "The provider didn't answer. Check your connection and try again.",
             "Try again", "retry",
@@ -1392,9 +1762,13 @@ class MediaLibrary(QWidget):
         self._search.blockSignals(True)
         self._search.clear()
         self._search.blockSignals(False)
+        # Back to the top FIRST, so the build's first batch is the screenful
+        # the user is about to see (the stale view is dropped first so this
+        # scroll can't trigger an autoload of the OLD list).
+        self._items = []
+        self._scroll.verticalScrollBar().setValue(0)
         self._resort()
         self._apply_view()
-        self._scroll.verticalScrollBar().setValue(0)
 
     # ------------------------------------------------------------------ #
     #  Category / sort / search
@@ -1455,6 +1829,7 @@ class MediaLibrary(QWidget):
             self._state == "ready" and self._limit < len(self._items)
             and bar.maximum() > 0 and value >= bar.maximum() - 480
             and not self._autoload_pending
+            and not self._build_queue  # the current page is still filling in
         ):
             self._autoload_pending = True
             QTimer.singleShot(0, self._autoload)
@@ -1470,10 +1845,16 @@ class MediaLibrary(QWidget):
         return _safe_progress(self._progress_lookup, self._kind, getattr(item, "id", None))
 
     def _show_items(self) -> None:
+        """Show the first ``_limit`` items of the view. Pooled tiles are
+        reused in place (a "Show more" leaves the first page untouched);
+        missing ones are queued, visible cells first, and built by
+        ``_build_step`` — the viewport's share right now, the rest in
+        batches on the following event-loop turns."""
         visible = self._items[: self._limit]
-        widgets: list[QWidget] = []
+        cells: list[QWidget | None] = []
+        missing: list[tuple] = []
         seen: dict[tuple, int] = {}
-        for it in visible:
+        for i, it in enumerate(visible):
             # Providers sometimes list a title twice; each copy needs its own
             # tile (one widget can only sit in one grid cell).
             base = (getattr(it, "id", None), it.name)
@@ -1482,35 +1863,142 @@ class MediaLibrary(QWidget):
             key = base + (n,)
             tile = self._tiles.get(key)
             if tile is None or not _qt_alive(tile):
-                tile = PosterTile(
-                    it, self._loader, progress=self._progress_for(it), width=self._tile_w
-                )
-                tile.setParent(self._grid_host)
-                tile.clicked.connect(self.item_chosen)
-                self._tiles[key] = tile
+                cells.append(None)
+                missing.append((i, key, it))
             else:
                 tile.set_item(it)
                 tile.set_progress(self._progress_for(it))
-            widgets.append(tile)
-        self._place(widgets)
-        self._evict(set(map(id, widgets)))
-        self._update_chrome()
+                cells.append(tile)
+        self._build_gen += 1
+        self._update_chrome()  # first: the "Show more" / empty-state toggle resizes the page too
+        self._place(cells)
+        # Viewport cells first (stable sort keeps grid order within each
+        # group); stored reversed so the build pops from the end in O(1).
+        first, last = self._visible_cells()
+        missing.sort(key=lambda m: not first <= m[0] < last)
+        now = sum(1 for m in missing if first <= m[0] < last)
+        self._build_queue = missing[::-1]
+        self._build_step(self._build_gen, max(now, 1))
 
-    def _place(self, widgets: list[QWidget]) -> None:
-        """Slot ``widgets`` into the grid (reusing them — no rebuild)."""
+    def _visible_cells(self) -> tuple[int, int]:
+        """[first, last) grid cell indices inside the viewport (plus a row
+        of look-ahead below it) at the current scroll position."""
+        cols = max(1, self._cols)
+        pitch = _tile_height(self._tile_w) + _GRID_VGAP
+        top = self._scroll.verticalScrollBar().value() - self._grid_host.y()
+        row0 = max(0, top // pitch)
+        rows = self._scroll.viewport().height() // pitch + 2
+        return row0 * cols, (row0 + rows) * cols
+
+    def _build_step(self, gen: int, count: int = _BUILD_BATCH) -> None:
+        """Create up to ``count`` queued tiles (stopping early past
+        ``_BUILD_BUDGET_S``) and slot them into their cells; re-queue itself
+        for the next event-loop turn until the page is complete. A newer
+        ``_show_items`` / loading / error state bumps ``_build_gen`` and this
+        chain simply stops."""
+        if gen != self._build_gen or not _qt_alive(self):
+            return
+        queue = self._build_queue
+        cols = max(1, self._cols)
+        deadline = time.perf_counter() + _BUILD_BUDGET_S
+        made = 0
+        while queue and made < count:
+            cell, key, it = queue.pop()
+            if cell >= len(self._shown) or self._shown[cell] is not None:
+                continue
+            tile = self._tiles.get(key)
+            if tile is None or not _qt_alive(tile):
+                tile = PosterTile(
+                    it, self._loader, parent=self._grid_host,
+                    progress=self._progress_for(it), width=self._tile_w,
+                )
+                tile.clicked.connect(self.item_chosen)
+                self._tiles[key] = tile
+            tile.set_tile_width(self._tile_w)
+            self._shown[cell] = tile
+            self._grid.addWidget(tile, cell // cols, cell % cols, _CELL_ALIGN)
+            tile.show()
+            made += 1
+            if count == _BUILD_BATCH and time.perf_counter() > deadline:
+                break
+        if queue:
+            QTimer.singleShot(0, lambda g=gen: self._build_step(g))
+            return
+        self._evict({id(w) for w in self._shown if w is not None})
+        self._fix_tab_order()
+
+    def _cancel_build(self) -> None:
+        self._build_gen += 1
+        self._build_queue = []
+
+    def _place(self, cells: list) -> None:
+        """Slot ``cells`` into the grid by index (None = a cell whose tile is
+        still queued). Widgets already sitting in the right cell at the same
+        column geometry are left alone — no remove/re-add/show churn for the
+        first page on "Show more" or for unchanged results."""
         self._fit_columns()
-        keep = set(map(id, widgets))
-        for w in self._shown:
-            self._grid.removeWidget(w)
+        geom = (self._cols, self._tile_w)
+        full = geom != self._placed_geom
+        old = self._shown
+        keep = {id(w) for w in cells if w is not None}
+        grid = self._grid
+        for i, w in enumerate(old):
+            if w is None or (not full and i < len(cells) and cells[i] is w):
+                continue
+            grid.removeWidget(w)
             if id(w) not in keep:
                 w.hide()
         cols = max(1, self._cols)
-        for i, w in enumerate(widgets):
+        for i, w in enumerate(cells):
+            if w is None or (not full and i < len(old) and old[i] is w):
+                continue
             w.set_tile_width(self._tile_w)
-            self._grid.addWidget(w, i // cols, i % cols)
-            w.show()
-        self._shown = widgets
-        self._grid_host.setVisible(bool(widgets))
+            grid.addWidget(w, i // cols, i % cols, _CELL_ALIGN)
+            if w.isHidden():
+                w.show()
+        self._shown = list(cells)
+        self._placed_geom = geom
+        # Pin every row of the page to its final height up front — rows still
+        # waiting for their tiles included — so batches only fill cells:
+        # nothing reflows, and the page has its full scroll height at once.
+        rows = math.ceil(len(cells) / cols)
+        tile_h = _tile_height(self._tile_w)
+        for r in range(max(rows, self._grid_rows)):
+            if r < rows:
+                grid.setRowMinimumHeight(r, tile_h + (_GRID_VGAP if r < rows - 1 else 0))
+            else:
+                grid.setRowMinimumHeight(r, 0)
+        self._grid_rows = rows
+        self._grid_host.setVisible(bool(cells))
+        self._sync_layout()
+
+    def _sync_layout(self) -> None:
+        """Apply a changed grid size up the chain (grid -> page -> scroll
+        area) NOW instead of over the next few event-loop turns, during which
+        Qt squeezes the rows into the old height — tiles would be painted at
+        overlapping interim positions, then jump."""
+        self._grid.activate()
+        page = self._scroll.widget()
+        if page is not None and page.layout() is not None:
+            page.layout().activate()
+        QApplication.sendPostedEvents(self._scroll.viewport(), QEvent.Type.LayoutRequest.value)
+
+    def _skeleton_count(self) -> int:
+        """Whole rows of skeletons that fill the viewport (at least two), so
+        the loading grid never ends in a ragged half row (V13)."""
+        cols = max(1, self._cols)
+        pitch = _tile_height(self._tile_w) + _GRID_VGAP
+        rows = max(2, math.ceil(self._scroll.viewport().height() / pitch))
+        return cols * rows
+
+    def _place_skeletons(self) -> None:
+        self._fit_columns()
+        want = self._skeleton_count()
+        while len(self._skeletons) < want:
+            sk = _SkeletonTile(self._tile_w)
+            sk.setParent(self._grid_host)
+            self._skeletons.append(sk)
+        self._place(self._skeletons[:want])
 
     def _evict(self, keep_ids: set[int]) -> None:
         """Bound the tile pool: once it holds far more than is on screen,
@@ -1522,6 +2010,20 @@ class MediaLibrary(QWidget):
                 del self._tiles[key]
                 tile.setParent(None)
                 tile.deleteLater()
+
+    def _fix_tab_order(self) -> None:
+        """Tab walks the page in visual order — banner buttons, search, sort,
+        genre chips, posters row by row, "Show more" — instead of the order
+        widgets happened to be created in (rebuilt chips / grid tiles would
+        otherwise sit at the END of the focus chain, S10)."""
+        chain: list[QWidget] = [
+            self._banner._play, self._banner._details, self._search, self._sort_btn,
+        ]
+        chain += self._chip_group.buttons()
+        chain += [w for w in self._shown if isinstance(w, PosterTile)]
+        chain.append(self._more_btn)
+        for a, b in zip(chain, chain[1:]):
+            QWidget.setTabOrder(a, b)
 
     def _update_chrome(self) -> None:
         n, total = len(self._items), len(self._all_items)
@@ -1562,11 +2064,7 @@ class MediaLibrary(QWidget):
             )
 
     def _show_empty(self, icon: str, title: str, hint: str, action: str, key: str) -> None:
-        glyph = "info" if icon == "warning" else icon
-        self._empty_icon.setPixmap(nav_icon(glyph, theme.TEXT_FAINT, 40).pixmap(40, 40))
-        self._empty_title.setText(title)
-        self._empty_hint.setText(hint)
-        self._empty_btn.setText(action)
+        self._empty.set_content(icon, title, hint, action)
         self._empty_action = key
         self._empty.setVisible(True)
 
@@ -1603,7 +2101,9 @@ class MediaLibrary(QWidget):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if obj is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
-            if self._fit_columns() and self._shown:
+            if self._state == "loading":
+                self._place_skeletons()  # recount whole rows for the new size
+            elif self._fit_columns() and self._shown:
                 self._place(list(self._shown))
         return super().eventFilter(obj, event)
 
@@ -1658,21 +2158,16 @@ class _DetailBackdrop(_CachedArt, QFrame):
     def _set_backdrop(self, pixmap: QPixmap, source=None) -> None:
         if not _qt_alive(self) or source != self._source:
             return  # a late answer for a previously-opened title
-        if pixmap is not None and not pixmap.isNull():
+        if pixmap is not None and not pixmap.isNull() and pixmap is not self._backdrop:
             self._backdrop = pixmap
-            self._pc_key = None
-            self.update()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._pc_key = None
+            self._art_arrived()  # cross-fade from the gradient stand-in
 
     def _render(self, p: QPainter, rect: QRectF, dpr: float) -> None:
         _paint_hero_backdrop(p, rect, self._backdrop, dpr)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.drawPixmap(0, 0, _cached_render(self, self._render))
+        self._blit_art(p, _cached_render(self, self._render))
         p.end()
 
 
@@ -1699,10 +2194,9 @@ class _DetailPoster(_CachedArt, QWidget):
             self.update()
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
-        if pixmap is not None and not pixmap.isNull():
+        if pixmap is not None and not pixmap.isNull() and pixmap is not self._pixmap:
             self._pixmap = pixmap
-            self._pc_key = None
-            self.update()
+            self._art_arrived()  # cross-fade from the generative stand-in
 
     def set_progress(self, progress: float | None) -> None:
         if progress != self._progress:
@@ -1718,7 +2212,7 @@ class _DetailPoster(_CachedArt, QWidget):
         if self._pixmap is not None:
             _draw_cover(p, rect, self._pixmap, dpr)
         else:
-            _paint_art_block(p, rect, hue_for(self._name), initials(self._name), 40)
+            paint_poster_art(p, rect, self._name)
         if self._progress:
             h = rect.height()
             p.fillRect(QRectF(0, h - 5, rect.width(), 5), _tinted(theme.WHITE, 51))
@@ -1730,7 +2224,7 @@ class _DetailPoster(_CachedArt, QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.drawPixmap(0, 0, _cached_render(self, self._render))
+        self._blit_art(p, _cached_render(self, self._render))
         p.end()
 
 
@@ -1772,16 +2266,17 @@ def _hero_button(label: str, icon, object_name: str, size: str | None = None) ->
     btn.setIcon(icon)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     if size:
-        # HeroResume padding variants ([size="detail"] 13x30, [size="series"]
+        # HeroResume padding variants ([variant="detail"] 13x30, [variant="series"]
         # 12x26) — distinct from the default 14x30 used elsewhere.
-        btn.setProperty("size", size)
+        btn.setProperty("variant", size)  # not "size": that is QWidget's own QSize property
         _repolish(btn)
     return btn
 
 
-def _rail(spacing: int) -> tuple[QHBoxLayout, _HScroll]:
-    """A horizontal, wheel-scrollable row (cast / "More like this") that can
-    never force the whole page wider than the window."""
+def _rail(spacing: int, center_y: int | None = None) -> tuple[QHBoxLayout, _HScroll]:
+    """A horizontal carousel row (cast / "More like this") that can never
+    force the whole page wider than the window — no scrollbar; hover paddles
+    + edge fade (``_rail_chrome``, paddles centred on ``center_y``)."""
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 6)
     row.setSpacing(spacing)
@@ -1793,9 +2288,23 @@ def _rail(spacing: int) -> tuple[QHBoxLayout, _HScroll]:
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     scroll.setWidget(host)
+    _rail_chrome(scroll, center_y)
     return row, scroll
+
+
+def _page_scroll(inner: QWidget) -> QScrollArea:
+    """A detail page's vertical scroller: layout only (never a Tab stop —
+    its buttons/tiles are, and Tab scrolls them into view), eased wheel."""
+    scroll = QScrollArea()
+    scroll.setObjectName("DashScroll")
+    scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setWidget(inner)
+    motion.install_smooth_scroll(scroll)
+    return scroll
 
 
 class MovieDetail(QWidget):
@@ -1836,9 +2345,14 @@ class MovieDetail(QWidget):
         self._quality_chip.setFont(theme.mono(10, QFont.Weight.Bold))
         self._quality_chip.setVisible(False)
         self._genre_row = QHBoxLayout()
+        # No stray default margins (V1): the chips start on the column's left
+        # edge; the top margin is the row's own gap, so a title without genres
+        # (row hidden) leaves no double gap.
+        self._genre_row.setContentsMargins(0, 14, 0, 0)
         self._genre_row.setSpacing(7)
         genre_host = QWidget()
         genre_host.setLayout(self._genre_row)
+        self._genre_host = genre_host
         self._synopsis = _WrapLabel("")
         self._synopsis.setObjectName("DetailSynopsis")
         self._synopsis.setTextFormat(Qt.TextFormat.RichText)
@@ -1858,6 +2372,7 @@ class MovieDetail(QWidget):
         dl_btn.clicked.connect(
             lambda: self._movie is not None and self.download_requested.emit(self._movie)
         )
+        self._dl_btn = dl_btn
         self._secondary = QHBoxLayout()
         self._secondary.setSpacing(10)
         self._secondary.addWidget(self._play)
@@ -1868,12 +2383,17 @@ class MovieDetail(QWidget):
         info_col.setSpacing(0)
         info_col.addWidget(self._title)
         info_col.addSpacing(14)
+        # The column spans the poster's height: spare height (short synopsis)
+        # is shared evenly by these three stretches, instead of landing in
+        # whichever row happens to be stretchable (it stretched the chips).
+        info_col.addStretch(1)
         info_col.addLayout(self._meta_row)
-        info_col.addSpacing(14)
         info_col.addWidget(genre_host)
         info_col.addSpacing(14)
+        info_col.addStretch(1)
         info_col.addWidget(self._synopsis)
         info_col.addSpacing(20)
+        info_col.addStretch(1)
         info_col.addLayout(self._secondary)
 
         hero = QHBoxLayout()
@@ -1881,7 +2401,7 @@ class MovieDetail(QWidget):
         hero.addWidget(self._poster, 0, Qt.AlignmentFlag.AlignBottom)
         hero.addLayout(info_col, 1)
 
-        self._backdrop.body.setContentsMargins(40, 24, 40, 34)
+        self._backdrop.body.setContentsMargins(theme.PAGE_GUTTER, 24, theme.PAGE_GUTTER, 34)
         self._backdrop.body.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
         self._backdrop.body.addStretch(1)
         self._backdrop.body.addLayout(hero)
@@ -1892,13 +2412,14 @@ class MovieDetail(QWidget):
         self._cast_title = QLabel("Cast")
         self._cast_title.setObjectName("DetailSectionTitle")
 
-        self._more_row, more_scroll = _rail(16)
+        # Paddles centred on the poster art, not the art + caption.
+        self._more_row, more_scroll = _rail(16, round(_MORE_W * _POSTER_RATIO) // 2)
         self._more_scroll = more_scroll
         self._more_title = QLabel("More like this")
         self._more_title.setObjectName("DetailSectionTitle")
 
         body = QVBoxLayout()
-        body.setContentsMargins(40, 16, 40, 24)
+        body.setContentsMargins(theme.PAGE_GUTTER, 16, theme.PAGE_GUTTER, 24)
         body.setSpacing(13)
         body.addWidget(self._cast_title)
         body.addWidget(cast_scroll)
@@ -1915,12 +2436,7 @@ class MovieDetail(QWidget):
         inner = QWidget()
         inner.setObjectName("DashContent")
         inner.setLayout(page)
-        self._scroll = QScrollArea()
-        self._scroll.setObjectName("DashScroll")
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setWidget(inner)
+        self._scroll = _page_scroll(inner)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(self._scroll)
@@ -1986,7 +2502,7 @@ class MovieDetail(QWidget):
         shown = _clip_words(plot, _SYNOPSIS_CHARS)
         self._synopsis.setProperty("placeholder", not plot)
         _repolish(self._synopsis)
-        self._synopsis.setText(_rich_wrap(shown or placeholder, 160))
+        self._synopsis.setText(_rich_wrap(shown or placeholder, _SYNOPSIS_LH))
         self._synopsis.setToolTip(plot if shown != plot else "")
 
     def set_info_error(self, movie) -> None:
@@ -2035,16 +2551,20 @@ class MovieDetail(QWidget):
             if has_prior:
                 self._meta_row.addWidget(_meta_dot())
             self._meta_row.addWidget(_meta_label(dur, "MetaMono", theme.mono(12, QFont.Weight.Medium), "dim"))
-        self._meta_row.addWidget(self._quality_chip)
+        # Bordered chips keep their own height (AlignVCenter): the hero column
+        # hands its spare height to these rows, which would stretch the box.
+        self._meta_row.addWidget(self._quality_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self._meta_row.addStretch(1)
 
     def _fill_genres(self, gen: str | None) -> None:
         _clear_layout(self._genre_row)
-        for g in _split_genres(gen):
+        genres = _split_genres(gen)
+        for g in genres:
             chip = QLabel(g)
             chip.setObjectName("DetailGenreChip")
-            self._genre_row.addWidget(chip)
+            self._genre_row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self._genre_row.addStretch(1)
+        self._genre_host.setVisible(bool(genres))
 
     def _fill_cast(self, cast_str: str) -> None:
         _clear_layout(self._cast_row)
@@ -2076,14 +2596,22 @@ class MovieDetail(QWidget):
         _clear_layout(self._more_row)
         self._more_title.setVisible(bool(items))
         self._more_scroll.setVisible(bool(items))
+        tiles = []
         for it in items:
-            card = PosterTile(it, self._loader, width=168)
+            card = PosterTile(it, self._loader, width=_MORE_W)
             card.clicked.connect(self.item_chosen)
             self._more_row.addWidget(card)
+            tiles.append(card)
         self._more_row.addStretch(1)
         self._more_scroll.horizontalScrollBar().setValue(0)
         if items:
-            self._more_scroll.setFixedHeight(round(168 * _POSTER_RATIO) + 44 + 16)
+            # Tile + the row's bottom margin + a little room for the hover glow.
+            self._more_scroll.setFixedHeight(_tile_height(_MORE_W) + 10)
+        # Tab order: ... Play -> Download -> the rail's posters, left to right
+        # (new tiles would otherwise land at the end of the window's chain).
+        chain = [self._play, self._dl_btn, *tiles]
+        for a, b in zip(chain, chain[1:]):
+            QWidget.setTabOrder(a, b)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -2191,8 +2719,7 @@ class _Thumb(_CachedArt, QWidget):
         super().__init__()
         self.setFixedSize(168, 95)
         self._cover: QPixmap | None = None
-        self._hue = hue_for(name)
-        self._initials = initials(name)
+        self._name = name
         self._dur = _runtime(duration) or (str(duration) if duration else "")
         self._progress = progress
         self._hot = False
@@ -2211,8 +2738,7 @@ class _Thumb(_CachedArt, QWidget):
             return
         if pixmap is not None and not pixmap.isNull():
             self._cover = pixmap
-            self._pc_key = None
-            self.update()
+            self._art_arrived()
 
     def _render(self, p: QPainter, rect: QRectF, dpr: float) -> None:
         path = QPainterPath()
@@ -2222,8 +2748,7 @@ class _Thumb(_CachedArt, QWidget):
         if self._cover is not None and not self._cover.isNull():
             _draw_cover(p, rect, self._cover, dpr)
         else:
-            paint_hue_block(p, rect, rect, self._hue, self._initials, 20)
-            _diagonal_stripe(p, rect, spacing=13)
+            paint_poster_art(p, rect, self._name, show_title=False)
         p.fillRect(rect, _tinted(theme.APP_BG, 60))
         if self._progress:
             h, w = rect.height(), rect.width()
@@ -2246,7 +2771,7 @@ class _Thumb(_CachedArt, QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.drawPixmap(0, 0, _cached_render(self, self._render))
+        self._blit_art(p, _cached_render(self, self._render))
         # centred play glyph, on a translucent circular backing
         cx, cy = self.width() / 2, self.height() / 2
         r = 18 if self._hot else 17
@@ -2276,8 +2801,10 @@ class _EpisodeRow(QFrame):
         self.setObjectName("EpisodeRow")
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # Tab + Enter/Space plays
         self.setToolTip("Play episode")
         self._ep = episode
+        self._down = False
         finished = progress is not None and progress >= _FINISHED
         in_progress = progress is not None and 0 < progress < _FINISHED
         self.setProperty("inProgress", in_progress)
@@ -2315,7 +2842,7 @@ class _EpisodeRow(QFrame):
         plot.setObjectName("EpisodePlot")
         plot.setTextFormat(Qt.TextFormat.RichText)
         plot.setMaximumWidth(660)  # design's maxWidth — forces wrap
-        plot.setText(_rich_wrap(_clip_words(plot_text, 180), 150))
+        plot.setText(_rich_wrap(_clip_words(plot_text, 180), _EPISODE_PLOT_LH))
         plot.setVisible(bool(plot_text))
         _force_ltr(plot)
         col = QVBoxLayout()
@@ -2334,6 +2861,7 @@ class _EpisodeRow(QFrame):
         # A child QPushButton consumes the press, so this never also triggers
         # the row's own click-to-play mouseReleaseEvent.
         dl_btn.clicked.connect(lambda: self.download_requested.emit(self._ep))
+        self.dl_btn = dl_btn
         row = QHBoxLayout(self)
         row.setContentsMargins(12, 12, 14, 12)
         row.setSpacing(16)
@@ -2341,20 +2869,70 @@ class _EpisodeRow(QFrame):
         row.addLayout(col, 1)
         row.addWidget(dl_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
+    def _sync_hot(self, hovered: bool | None = None) -> None:
+        hovered = self.underMouse() if hovered is None else hovered
+        self._thumb.set_hot(hovered or theme.focus_visible(self))
+
     def enterEvent(self, event) -> None:  # noqa: N802
-        self._thumb.set_hot(True)
+        self._sync_hot(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
-        self._thumb.set_hot(False)
+        self._set_down(False)
+        self._sync_hot(False)
         super().leaveEvent(event)
 
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        self._sync_hot()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self._sync_hot()
+
+    def _set_down(self, down: bool) -> None:
+        if down != self._down:
+            self._down = down
+            self.update()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._set_down(True)
+            event.accept()  # become the mouse grabber so the release lands here
+            return
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._set_down(False)
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
             event.position().toPoint()
         ):
             self.clicked.emit(self._ep)
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in _ACTIVATE_KEYS and not event.isAutoRepeat():
+            event.accept()
+            self.clicked.emit(self._ep)
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)  # the #EpisodeRow QSS card (hover = RAISED + accent line)
+        focus = theme.focus_visible(self)
+        if not (self._down or focus):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self._down:  # pressed: the poster tiles' violet wash
+            path = QPainterPath()
+            path.addRoundedRect(rect, 12, 12)
+            p.fillPath(path, _tinted(theme.ACCENT, 26))
+        p.setPen(QPen(QColor(theme.ACCENT_HI if focus else theme.ACCENT), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(rect, 12, 12)
+        p.end()
 
 
 class SeriesDetail(QWidget):
@@ -2381,6 +2959,7 @@ class SeriesDetail(QWidget):
         back.setIcon(nav_icon("chevron_left", theme.TEXT_HI, 14))
         back.setCursor(Qt.CursorShape.PointingHandCursor)
         back.clicked.connect(self.back_requested)
+        self._back = back
 
         self._poster = _DetailPoster(150, 220)
         eyebrow = QLabel("SERIES")
@@ -2396,6 +2975,7 @@ class SeriesDetail(QWidget):
         # instead of one baked string — matches the design's inline flex-span
         # composition.
         self._meta_row = QHBoxLayout()
+        self._meta_row.setContentsMargins(0, 0, 0, 0)  # no stray inset (V1)
         self._meta_row.setSpacing(12)
         meta_host = QWidget()
         meta_host.setLayout(self._meta_row)
@@ -2428,7 +3008,7 @@ class SeriesDetail(QWidget):
         hero.addWidget(self._poster, 0, Qt.AlignmentFlag.AlignBottom)
         hero.addLayout(info_col, 1)
         content = QVBoxLayout()
-        content.setContentsMargins(40, 24, 40, 30)
+        content.setContentsMargins(theme.PAGE_GUTTER, 24, theme.PAGE_GUTTER, 30)
         content.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
         content.addStretch(1)
         content.addLayout(hero)
@@ -2450,6 +3030,7 @@ class SeriesDetail(QWidget):
         self._tab_scroll.setFixedHeight(46)
         self._tab_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._tab_scroll.setWidget(tab_host)
+        _rail_chrome(self._tab_scroll)  # many-season shows: paddles, no scrollbar
         self._tab_host = tab_host
         self._ep_count = QLabel("")
         self._ep_count.setObjectName("LibraryCount")
@@ -2471,7 +3052,7 @@ class SeriesDetail(QWidget):
         self._ep_state.setContentsMargins(0, 36, 0, 36)
 
         body = QVBoxLayout()
-        body.setContentsMargins(40, 18, 40, 26)
+        body.setContentsMargins(theme.PAGE_GUTTER, 18, theme.PAGE_GUTTER, 26)
         body.setSpacing(0)
         body.addLayout(tab_row_outer)
         body.addSpacing(14)
@@ -2487,12 +3068,7 @@ class SeriesDetail(QWidget):
         inner = QWidget()
         inner.setObjectName("DashContent")
         inner.setLayout(page)
-        self._scroll = QScrollArea()
-        self._scroll.setObjectName("DashScroll")
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setWidget(inner)
+        self._scroll = _page_scroll(inner)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(self._scroll)
@@ -2547,18 +3123,16 @@ class SeriesDetail(QWidget):
         seasons = sorted(self._by_season)
         rating = details.get("rating") or getattr(series, "rating", None)
         year = getattr(series, "year", None) or str(details.get("releaseDate") or "")[:4]
-        season_txt = (
-            f"{len(seasons)} season{'s' if len(seasons) != 1 else ''}" if seasons else ""
-        )
         gen = details.get("genre") or getattr(series, "genre", None)
-        self._fill_meta(rating, year, season_txt, clean_name(gen) if gen else "")
+        self._fill_meta(rating, year, len(seasons), clean_name(gen) if gen else "")
         plot = clean_name(
             details.get("plot") or details.get("description") or getattr(series, "plot", None) or ""
         )
         shown = _clip_words(plot, _SYNOPSIS_CHARS)
-        self._synopsis.setText(
-            _rich_wrap(shown or ("Loading details…" if self._loading else "No synopsis available."), 160)
-        )
+        self._synopsis.setText(_rich_wrap(
+            shown or ("Loading details…" if self._loading else "No synopsis available."),
+            _SYNOPSIS_LH,
+        ))
         self._synopsis.setToolTip(plot if shown != plot else "")
         icon = getattr(series, "icon", None)
         if not same:
@@ -2617,11 +3191,13 @@ class SeriesDetail(QWidget):
         if pixmap is not None and not pixmap.isNull():
             self._poster.set_pixmap(pixmap)
 
-    def _fill_meta(self, rating, year, season_txt: str, genre_txt: str) -> None:
+    def _fill_meta(self, rating, year, seasons: int, genre_txt: str) -> None:
         """Rebuild the meta row: star+rating, year, then a dot before each of
         "N seasons" / genres that's actually present — matches the design's
         ``rating  year  ·  N seasons  ·  genre`` spacing (see design.html's
-        seriesDetail() meta row)."""
+        seriesDetail() meta row). The season count is a mono number + a word
+        with its own small gap, like the rating cluster (V10): the UI font's
+        3px word space next to a mono digit read as "4seasons"."""
         _clear_layout(self._meta_row)
         has_prior = False
         rating = _rating_str(rating)
@@ -2635,13 +3211,27 @@ class SeriesDetail(QWidget):
                 _meta_label(str(year), "MetaMono", theme.mono(12, QFont.Weight.Medium), "dim")
             )
             has_prior = True
-        for text in (season_txt, genre_txt):
-            if not text:
-                continue
+        if seasons:
             if has_prior:
                 self._meta_row.addWidget(_meta_dot())
-            self._meta_row.addWidget(_meta_label(text, "DetailMeta"))
+            cell = QWidget()
+            pair = QHBoxLayout(cell)
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.setSpacing(5)
+            pair.addWidget(
+                _meta_label(str(seasons), "MetaMono", theme.mono(12, QFont.Weight.Medium)),
+                0, Qt.AlignmentFlag.AlignVCenter,
+            )
+            pair.addWidget(
+                _meta_label("season" if seasons == 1 else "seasons", "DetailMeta"),
+                0, Qt.AlignmentFlag.AlignVCenter,
+            )
+            self._meta_row.addWidget(cell)
             has_prior = True
+        if genre_txt:
+            if has_prior:
+                self._meta_row.addWidget(_meta_dot())
+            self._meta_row.addWidget(_meta_label(genre_txt, "DetailMeta"))
         self._meta_row.addStretch(1)
 
     def _show_season(self, season: int) -> None:
@@ -2662,6 +3252,19 @@ class SeriesDetail(QWidget):
         n = len(eps)
         self._ep_count.setText(f"{n} episode{'s' if n != 1 else ''}")
         self._ep_state.setVisible(False)
+        self._fix_tab_order()
+
+    def _fix_tab_order(self) -> None:
+        """Tab in visual order after a rebuild: Back, Play/Resume, the season
+        tabs, then each episode row followed by its download button (rebuilt
+        widgets would otherwise sit at the end of the focus chain, S10)."""
+        chain: list[QWidget] = [self._back, self._resume, *self._tab_group.buttons()]
+        for i in range(self._ep_list.count()):
+            row = self._ep_list.itemAt(i).widget()
+            if isinstance(row, _EpisodeRow):
+                chain += [row, row.dl_btn]
+        for a, b in zip(chain, chain[1:]):
+            QWidget.setTabOrder(a, b)
 
     def _ordered(self) -> list:
         return [ep for s in sorted(self._by_season) for ep in self._by_season[s]]

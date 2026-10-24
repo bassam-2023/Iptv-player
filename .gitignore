@@ -43,3 +43,7 @@ dist/
 *.log
 .vscode/
 .idea/
+
+# Local perf test media / outputs
+tools/perf/media/
+tools/perf/out/

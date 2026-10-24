@@ -20,8 +20,28 @@ The single source of truth for how the app looks. **All** styling flows from
    Hanken Grotesk (the app base font). Both fall back (Segoe UI / Consolas) if the
    `.ttf`s aren't bundled in `iptv_player/resources/fonts/`.
 5. **Depth lives in code, not QSS.** QSS has no `box-shadow`/`backdrop-filter`. Use
-   `theme.add_shadow(widget, blur, y, alpha)` for soft shadows. Gradients use
-   `qlineargradient(...)`; `rgba()` alpha is **0–255**, not 0–1.
+   `theme.add_shadow(widget, blur, y, alpha, radius=…)` for soft shadows (a cached
+   underlay widget, see Helpers). Gradients use `qlineargradient(...)`; `rgba()`
+   alpha is **0–255**, not 0–1.
+6. **No `QGraphicsEffect` on anything that updates often or overlaps the
+   video.** An effect (shadow, opacity, blur) re-renders its widget's whole
+   subtree offscreen on *every* repaint of any child, and over the GL video
+   each of those repaints is a full window composition. Shadows →
+   `theme.add_shadow` (underlay), pulsing → `theme.LiveDot` (self-painted
+   alpha), fades → `motion.py` (painted opacity). `theme.add_glow` is the one
+   effect left, and only for transient hover/selection halos on static
+   widgets. Qt widgets over the video (OSD, now-playing card, badges, toasts)
+   must keep their update rate low and their dirty rects small.
+7. **One page keyline.** Every sidebar page's content starts `theme.PAGE_GUTTER`
+   (40px) from the sidebar and `theme.PAGE_TOP` (26px) below the title bar —
+   never a per-page literal, so the content edge never jumps between pages.
+8. **Page scroll areas glide.** Call `motion.install_smooth_scroll(area)` on
+   every page-level (pixel-scrolled) scroll area; carousels use
+   `widgets.attach_row_paddles` (+ a horizontal smooth scroll) instead of a
+   visible scrollbar, and must not swallow the page's vertical wheel.
+9. **Empty states are one composition.** Every "nothing here / no matches /
+   couldn't load" moment is a `widgets.EmptyState` — never a page-specific
+   card or label stack.
 
 ## Tokens (`theme.py`)
 
@@ -43,10 +63,13 @@ The single source of truth for how the app looks. **All** styling flows from
 |         | `LIVE_FILL` `rgba(255,77,109,46)` · `LIVE_LINE` `rgba(255,77,109,102)` | | LIVE-tint bg/border dedup — `LivePill`/`LiveChipRed`/`LiveChipRedFlat` family only, **not** the neutral `#LiveChip` |
 | Lines   | `BORDER` `rgba(255,255,255,20)` · `HAIRLINE` `rgba(255,255,255,14)` | | borders / dividers |
 |         | `BORDER_STRONG` `rgba(255,255,255,26)` | | ~10% hairline for chrome floating over video/art (`NowPlayingCard`, `VideoGearBtn`, `OsdBar`, `LoginField`, etc.) |
+| Glass   | `GLASS` `rgba(255,255,255,31)` · `GLASS_HOVER` `rgba(255,255,255,48)` | | translucent secondary buttons over artwork (`SpotGlassBtn`, `HeroSecondary`, `FeaturedDetailsBtn`): hover **brightens** the glass, never swaps to an opaque slab |
 | Gradient| `GRAD_ACCENT` (violet, ~135deg diagonal) · `GRAD_HERO` (deep violet, diagonal) | | buttons / hero |
+| Layout  | `PAGE_GUTTER` `40` · `PAGE_TOP` `26` | | page content keyline (left/right) and top inset for every sidebar page |
 
 **Radii:** controls 10 · cards/tiles 12–14 · hero/panels 16–20 · pills 999.
-**Spacing:** 8-based — 8 / 12 / 16 / 20 / 24 / 34.
+**Spacing:** 8-based — 8 / 12 / 16 / 20 / 24 / 34; page gutter = `theme.PAGE_GUTTER`
+(40), page top = `theme.PAGE_TOP` (26) — use the tokens, not literals.
 
 ## Active / selected convention
 
@@ -54,17 +77,39 @@ The single source of truth for how the app looks. **All** styling flows from
   painted via `theme.draw_active_rail()`** (a short floating inset bar, not a
   full-bleed QSS `border-left`) — see `theme.draw_active_rail` under Helpers.
 - Cards / tiles / inputs: **1px `ACCENT_LINE` (or `ACCENT`) border.**
+- Chips / tabs (`GenreChip`, `SeasonTab`): **one selected look — a solid
+  `ACCENT_HI` pill with `APP_BG` text**. Hover is neutral (`RAISED` /
+  `WHITE_HOVER` fill, no accent border): the accent border is reserved for
+  selection and keyboard focus, so "hovered" never reads as "selected".
+- Keyboard focus rings never change a control's box size (they recolour an
+  existing 1px border — buttons that had none reserve a transparent one with
+  1px less padding) and never look like hover: bordered buttons → `ACCENT`
+  ring, gradient/solid primaries → `WHITE` ring, flat buttons → hover wash +
+  `ACCENT_LINE` ring, a selected chip → `WHITE` ring.
 - Primary button: **`GRAD_ACCENT` fill, white text** (`HeroResume`, default
-  buttons). `QPushButton#HeroResume` supports a `size` dynamic property —
-  default padding 14×30, `[size="detail"]` 13×30 (`MovieDetail`'s Play),
-  `[size="series"]` 12×26 (`SeriesDetail`'s Resume) — remember
+  buttons); pressed = `GRAD_ACCENT_PRESS` (never a pale fill). `QPushButton#HeroResume` supports a `variant` dynamic property (never
+  `size` — that is QWidget's own QSize property, so the string never sticks) —
+  default padding 14×30, `[variant="detail"]` 13×30 (`MovieDetail`'s Play),
+  `[variant="series"]` 12×26 (`SeriesDetail`'s Resume) — remember
   `style().unpolish()`/`.polish()` after `setProperty()`.
 
 ## Helpers
 
 - `theme.apply_theme(app)` — loads fonts, sets base font, applies `STYLESHEET`.
 - `theme.mono(size=12, weight=Medium)` → QFont for numerics.
-- `theme.add_shadow(widget, blur=40, y=14, alpha=150)` → soft drop-shadow.
+- `theme.add_shadow(widget, blur=40, y=14, alpha=150, radius=14, color=None)` →
+  soft drop-shadow, **without** a `QGraphicsEffect`: a `_ShadowUnderlay` — a
+  mouse-transparent, non-focusable sibling stacked directly under `widget` in
+  its parent — paints a pre-blurred pixmap (Qt's own blur, matched to the old
+  drop-shadow falloff; nine-slice composed, so resizing never re-blurs;
+  templates cached). It follows the widget's move/resize, show/hide,
+  raise/lower, re-parenting (call it before or after `layout.addWidget`) and
+  deletion. Pass `radius` = the widget's QSS border-radius. The shadow draws in
+  the parent, so leave room around the card (a parent that clips, clips the
+  shadow — same as before). Calling it again updates the parameters.
+- `theme.LiveDot(color, size)` → the pulsing LIVE dot: paints its own alpha
+  (cosine ease 1→.35→1 over 1.6s) at ~20 fps, repainting only its own pixels;
+  its timer runs only while it is visible.
 - `theme.add_glow(widget, color, blur=10, alpha=200)` → symmetric colored halo
   (`QGraphicsDropShadowEffect`, no offset) — e.g. the violet ring around a
   checked `AccentSwatch` in Settings > Appearance.
@@ -85,6 +130,67 @@ The single source of truth for how the app looks. **All** styling flows from
   both keep `border-left: 3px solid transparent` purely to reserve the same
   layout space — the rail itself is painted, not styled.
 - `theme.OSD_STYLE` — scoped stylesheet for the video OSD bar only.
+- `theme.qcolor(token)` → `QColor` for any token, including the QSS
+  `rgba(r,g,b,a)` ones (`ACCENT_LINE`, `BORDER`…) that `QColor(str)` can't
+  parse — for painters drawing a token by hand (read it at paint time).
+- `theme.focus_visible(widget)` — True while `widget` has keyboard focus
+  (for self-painted focus rings, e.g. `_NavButton`, tiles, toggles).
+- **Disabled icons dim.** Every `QIcon` from `icons.py` carries an explicit
+  Disabled pixmap in `TEXT_DISABLED`, and `_TabFocusStyle.generatedIconPixmap`
+  renders any other disabled icon/pixmap at 35% opacity (Qt's default grey
+  wash *brightens* glyphs on this dark palette). Hand-built `QIcon`s should
+  `addPixmap(…, QIcon.Mode.Disabled)` too.
+- `icons.image_tone(pixmap_or_qimage)` → `(QColor, luma 0..1)`: the
+  saturation-weighted dominant colour + mean luma of a logo/poster (16×16
+  sample, alpha ≥ 0.3, memoised by `cacheKey()`, thread-safe for a `QImage`).
+  Use it to tint a logo tile / the hero from the logo itself.
+  `icons.logo_plate_needed(luma)` → True (luma < 0.25) when a dark logo would
+  vanish on a dark tile: draw it on a light `TEXT_HI` plate.
+- **Tooltips** are rounded cards like the menus: `_TabFocusStyle.polish`
+  makes the `QTipLabel` frameless + translucent and `_TipCardPainter` paints
+  the `CARD` fill + `ACCENT_LINE` hairline (radius 8); `QToolTip` QSS only
+  sets text colour and box metrics.
+
+## Motion (`ui/motion.py`) and shared widgets (`ui/widgets.py`)
+
+Both modules are import-light (theme/icons only — never a page module).
+
+- `motion.install_smooth_scroll(area, orientation=Qt.Vertical, duration_ms=200,
+  step_px=None)` → `SmoothScroll`. Mouse-wheel **notches** glide (OutCubic);
+  quick notches accumulate onto the in-flight target. Touchpad `pixelDelta`,
+  Ctrl/Alt-wheel and (vertical areas) Shift/tilt pass through to Qt; at the
+  end of the range the event is *not* swallowed (Qt's default chaining to an
+  outer page applies). A horizontal controller animates tilt / Shift-wheel and
+  lets the plain wheel scroll the page. Idempotent; lives as a child of the
+  area. For pixel-scrolled areas (not per-item lists).
+- `motion.animate_bar(bar, target, duration_ms=260)` /
+  `motion.scroll_target(bar)` — eased programmatic scroll (paddles, "back to
+  top"); shares the bar's animation with the wheel smoothing, and any other
+  move of the bar (drag, keys, `ensureVisible`, `setValue`) cancels it.
+- `motion.crossfade(stack, index, duration_ms=150, enabled=True)` — snapshot
+  the outgoing page, switch immediately (new page live), fade the snapshot out
+  in a mouse-transparent overlay. Pass `enabled=False` whenever either page
+  hosts the GL video. Re-entrant.
+- `motion.fade_in(widget, duration_ms=180)` → `Fader` — call when an image
+  arrives; in `paintEvent` use `p.setOpacity(fader.value())`. Repaints only
+  while fading.
+- `widgets.EmptyState(icon, title, hint="", action=None, parent=None, *,
+  framed=False, top_margin=48, max_width=420)` — 48px `#EmptyIcon` tile
+  (`nav_icon` kind, `ACCENT_FILL`, radius 14) + `#EmptyTitle` (15/700) +
+  `#EmptyHint` (13, `TEXT_DIM`) + optional `#EmptyAction` button
+  (`action_clicked`), centred in a ≤420px column. `set_content(icon, title,
+  hint, action)` swaps states (loading → no matches → error). `framed=True`
+  gives the dashed `SURFACE` card for an empty shelf.
+- `widgets.attach_row_paddles(scroll, card_width=None, *, hide_scrollbar=True,
+  fade=True, inset=8)` → `RowPaddles` — for horizontal carousels: 36px
+  `#RowPaddle` discs (chevrons) shown only on hover and only toward a side that
+  can scroll, paging by one viewport minus one card; a 40px `APP_BG` fade on
+  the right edge while more content exists. Never in the Tab chain. Pair with
+  `motion.install_smooth_scroll(scroll, Qt.Orientation.Horizontal)`.
+- New objectNames: `#RowPaddle`, `#TileMeta` (11px `TEXT_DIM` second line
+  inside a home tile, under `#TileNameLand`), `#EmptyState`/`#EmptyIcon`/
+  `#EmptyTitle`/`#EmptyHint`/`#EmptyAction` (`#EmptyAction` aliases the
+  `LibraryEmptyBtn` look).
 - `theme.GRAD_ACCENT`, `theme.GRAD_HERO` — gradient strings for `qlineargradient`.
 
 ## Runtime theming, focus & shared infrastructure
@@ -154,11 +260,22 @@ window notice). Never let a failure end in a silent black screen.
 
 Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. So:
 
-- **Never fake a logo.** When a real logo doesn't load, paint a **vivid
-  per-channel gradient block + 2–3 letter call-sign** — `QColor.fromHsl(hue,…)`
-  with `hue = textfmt.hue_for(name)` (deterministic) and `textfmt.initials(name)`.
-  Used by `_BackdropTile` and the hero (`_placeholder_pixmap`). Real logos override
-  the block when they arrive.
+- **Never fake a logo.** Small logo slots (list rows, the hero's logo tile,
+  the EPG) still use the **per-channel gradient block + 2–3 letter call-sign**
+  (`icons.placeholder_pixmap`). The now-playing card shows the **channel number
+  in a mono tile** instead while a live channel has no logo.
+- **Generative art for big surfaces (`ui/poster_art.py`).** Posters, episode
+  thumbnails, home tiles (`_BackdropTile`), the hero key-art card and the
+  featured banner paint `paint_poster_art(p, rect, name)` when no real art
+  loaded: one of seven abstract motifs (synthwave sun, ringed planet, sunset
+  ridge, neon spike, twin moons, neon grid, aurora) × 13 hue shifts (91
+  palettes) plus one seed-derived composition knob per motif, picked
+  deterministically from the name, with the title set in ExtraBold on posters.
+  The art only *intersects* the caller's clip (clip to your rounded shape
+  first) and, painted straight onto a widget, is cached in `QPixmapCache` by
+  (name, size, dpr, title). It's abstract
+  shapes + type — never an imitation cover. `poster_pixmap(name)` gives the same
+  art as a cached pixmap for code that expects cover art. Real art always wins.
 - **Clean names for display only.** `textfmt.clean_name(name)` strips emoji/dingbats
   for list items, tiles, and the hero — the **raw** provider string is always kept
   for matching, favorites, and URL building. Favorites use the **star icon**, never a
@@ -242,9 +359,11 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   isn't called from `_build_dashboard` — dead code, not dead CSS. The old
   Aurora-era `#DashTitle`/`#DashGreeting`/`#ProfileChip`/`#HeroCard`/
   `#HeroEyebrow`/`#HeroTitle`/`#HeroMeta`/`#HeroLogo`/`#ChannelTile`/
-  `#TileLogo`/`#TileName`/`#TileMeta` selectors were removed from
+  `#TileLogo`/`#TileName` selectors were removed from
   `theme.STYLESHEET` entirely after confirming zero live `setObjectName()`
-  references — don't resurrect those names for new work.
+  references — don't resurrect those names for new work. (`#TileMeta` was
+  re-introduced on purpose: the in-tile second line, see Motion & shared
+  widgets.)
   `#HeroBillboard`/`#SoonBadge`/`#HeaderIconBtn` look similar but **are**
   live (Spotlight hero / nav badge / back buttons) — verify with a repo grep
   before assuming an unfamiliar objectName is dead.)
@@ -269,18 +388,36 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   - `#LiveChip` (carousel tiles only) — **neutral dark** (`rgba(10,12,20,184)`,
     white text), *not* red-tinted at all — it sits over arbitrary-hue
     backdrop art and a red tint would clash; also static, single QLabel.
-  Pulsing is `theme.LiveDot` (`QGraphicsOpacityEffect` + a looping
-  `QPropertyAnimation`, 1.6s, opacity 1→.35→1) — a real small widget, not
-  text, because you can't animate part of a QLabel's string. Only wire it
+  Pulsing is `theme.LiveDot` (self-painted alpha, 1.6s cosine ease 1→.35→1,
+  ~20 fps, timer only while visible — never an opacity effect) — a real small
+  widget, not text, because you can't animate part of a QLabel's string. Only wire it
   into a chip where the *design itself* marks that exact element
   `animation:'livepulse'` (hero + now-playing) — carousel tiles and search
   rows use the identical-looking dot character in the design too, but
   without the animation property, so they must stay static.
-- **OSD (scoped, `OSD_STYLE`):** `#OsdBar`, `#DelayLabel`, `#OsdPrimary` (play/pause
-  — violet gradient via `[playing="true"]`), slider sub-page. Buttons use drawn
-  glyphs via `icons.osd_icon(kind)` (play/pause/volume/mute/pip/fullscreen/
-  skip_back/skip_forward) — **never emoji**. Sidebar/UI glyphs via
-  `icons.nav_icon(kind)` (incl. `guide`, `clock`). The gradient-block
+- **OSD (scoped, `OSD_STYLE`):** `#OsdBar` (radius 20 glass), `#DelayLabel`,
+  `#OsdPrimary` (play/pause — solid white disc, dark glyph), borderless icon
+  buttons with a soft hover, pill `#OsdLowLat`, slider sub-page. Top-right over
+  the video, left of the gear: `VideoBadges` (`#VideoBadge[tone="uhd"|"hd"]` —
+  resolution tier from the decoded size, plus HDR / FPS from
+  `PlayerController.video_format()`) and `#VideoClock`.
+- **Icons (`ui/svg_icons.py`).** One SVG line-icon family (24 grid, 2px round
+  strokes; filled play/pause/skip/volume). `icons.nav_icon(kind)` and
+  `icons.osd_icon(kind)` render from it first and fall back to the old painted
+  glyphs only for kinds it lacks — add new icons there — **never emoji**.
+- **Primary buttons** (`#SpotWatch` "Watch live", `#WatchBtn` "Play",
+  `#HeroResume`) are the violet `GRAD_ACCENT` with white text/glyph.
+- **Menus.** Every `QMenu` is a rounded glass card: `_TabFocusStyle.polish`
+  makes it frameless + translucent and `_MenuCardPainter` paints the card
+  (Qt drops a stylesheet background on translucent popups on Windows). Items
+  carry an 18px icon; checked rows get `ACCENT_WASH` + a generated check mark.
+  Menus that act on something start with `menus.add_header(menu, title, sub,
+  tile)` (mono number tile + name). Category glyphs come from
+  `icons.category_kind(name)`.
+- **Dialogs.** Never a stock `QMessageBox` — use `ui/dialogs.py`: `message()`,
+  `confirm(danger=…)`, `choose()` for multi-button prompts, `HotkeysDialog`
+  (keycaps), `AccountDialog`. Only the crash / fatal-startup boxes in
+  `main.py` stay stock, so they still work if the UI layer is what broke. The gradient-block
   placeholder lives in `icons.placeholder_pixmap` / `icons.paint_hue_block`
   (shared by tiles, hero, now-playing, future posters). `theme.OSD_TEXT`
   (`#E6EAF4`) is the named token for that same near-white OSD tone when a
@@ -365,7 +502,8 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   cap `setMaximumWidth(560–620)` (matches the design's `maxWidth`) — the
   Library/detail headings now use their own sizes instead of the
   carousel-tuned `#SectionTitle`: `#LibraryTitle` (20px/800, "Movies"/"Series"
-  page header) and `#DetailSectionTitle` (15px/700, "Cast"/"More like this").
+  page header) and `#DetailSectionTitle` (18px/700 — same as the Home shelf
+  `#SectionTitle`, "Cast"/"More like this").
   Banner + both detail pages' meta rows compose from per-segment
   `#MetaStar`/`#MetaDot`/`#MetaMono[tone="dim"|"bright"]` labels instead of one
   concatenated string, so mixed mono-number/plain-text runs get correct
@@ -413,6 +551,8 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
 
 1. Build the widget; give every styled part a **semantic objectName**.
 2. Add its rules to `theme.STYLESHEET` using **tokens only**.
-3. Numbers → `theme.mono()`. Shadows → `theme.add_shadow()`.
+3. Numbers → `theme.mono()`. Shadows → `theme.add_shadow()`. Margins →
+   `theme.PAGE_GUTTER`/`PAGE_TOP`. Scroll areas → `motion.install_smooth_scroll`.
+   Empty/error states → `widgets.EmptyState`.
 4. Run the app (or render it offscreen with `QWidget.grab().save(...)`) and confirm
    it matches this system before moving on.
