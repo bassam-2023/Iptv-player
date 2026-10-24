@@ -1,38 +1,48 @@
 # Speed + smoothness + polish pass — status and remaining work
 
-Last updated 2026-10-24. Everything here is **uncommitted** on branch `ui-video-design`. It sits on top of
-the earlier uncommitted video-design restyle (base commit `00eb2f3`). The whole tree compiles, and the
-offscreen harness reports **0 slot exceptions** and only the 2 known harmless Qt warnings.
+Last updated 2026-10-24. Everything is **committed** on branch `ui-video-design`:
 
-Work was split by file so the pieces stay independent. Each section below names the files it owns.
-Detailed per-item specs are in the other files in this folder:
+- `74ba5bc`: first pass (its notes are in the other files in this folder).
+- `6477ad6`, `08c31a4`, `7eb5130`, `89f4466` + the commit with this file: second pass. That covers the
+  main window and image pipeline, the player overlays, the leftovers, V12 logos and these docs.
+
+The whole tree compiles. The offscreen harness reports **0 slot exceptions** and only the known harmless
+offscreen warning "This plugin does not support propagateSizeHints()". The PiP and fullscreen steps
+added to the harness raise it 3 times instead of once.
+
+**What is left needs the Windows PC** (GPU, libmpv, the real profile); see "Remaining work". All the
+offscreen and cloud-checkable items are done.
 
 | File | What |
 |---|---|
 | `findings-visual-screens.md` | Visual audit V1–V14, with measurements |
 | `findings-visual-states.md` | Component-state audit S1–S16 (hover, focus, disabled, pressed …) |
-| `notes-foundation-apis.md` | New shared APIs (`motion.py`, `widgets.py`, `add_shadow`, `LiveDot`, tokens) plus requests left for other files |
-| `notes-home.md`, `notes-movies-series.md` | Notes from the Home and Movies/Series work, including DESIGN.md additions not yet written |
+| `notes-foundation-apis.md` | Shared APIs from the first pass (`motion.py`, `widgets.py`, `add_shadow`, `LiveDot`, tokens) and requests for other files (all handled now) |
+| `notes-home.md`, `notes-movies-series.md` | Notes from the first pass's Home and Movies/Series work (their DESIGN.md additions are written now) |
 | `../../tools/perf/` | Test harnesses and before/after numbers (see "How to verify") |
 
 ---
 
-## Results so far
+## Results
 
-Real GPU (RTX 4070 SUPER, local 4K HEVC Main10 PQ 50 fps test stream, `tools/perf/gpu_bench.py`):
+### Real GPU (first pass)
 
-| Metric during 4K playback | Before | Now |
+RTX 4070 SUPER, local 4K HEVC Main10 PQ 50 fps test stream, `tools/perf/gpu_bench.py`:
+
+| Metric during 4K playback | Before | After pass 1 |
 |---|---|---|
 | GUI thread blocked inside mpv `render()` | 840 ms of every second | 31 ms/s |
 | GUI event-loop slots/s (4 ms probe, max 250) | 57 | ~210–250 |
-| Window compositions/s with the OSD visible (video = 50) | 113 | 71 |
-| LIVE-dot repaints over the video | 62/s, repainting the whole ancestor chain | 16/s, small rect only |
+| Window compositions/s with the OSD visible (video = 50) | 113 | 71 (pass 2 targets ~50; **not yet measured on the GPU**) |
+| LIVE-dot repaints over the video | 62/s, repainting the whole ancestor chain | 16/s, small rect only (pass 2: folded into video frames) |
 | Dropped / delayed / mistimed frames | 0 / 0 / 0 | 0 / 0 / 0 |
 
-Offscreen harness (`tools/perf/perf_harness.py`; 15k live channels, 6k movies, 2.5k series). "Before" is
-`tools/perf/baseline_before.json`; "now" is `tools/perf/current_offscreen.json`:
+### Offscreen (first pass)
 
-| Path | Before | Now |
+`tools/perf/perf_harness.py`; 15k live channels, 6k movies, 2.5k series. "Before" is
+`baseline_before.json`; "after" is `current_offscreen.json`. Both are from the Windows PC.
+
+| Path | Before | After pass 1 |
 |---|---|---|
 | Movies page open | 423–497 ms | 255 ms (112 ms with images disabled, was 247) |
 | Series page open | 508–604 ms | 251 ms (89 ms with images disabled, was 211) |
@@ -42,190 +52,213 @@ Offscreen harness (`tools/perf/perf_harness.py`; 15k live channels, 6k movies, 2
 | Home paint with logos | 14 ms | 6.7 ms |
 | Featured-banner stripe texture (first paint / every resize) | ~340 ms | ~1 ms |
 
-`series_detail_open_ms` reads higher now (~160 ms vs ~100 ms). This is a harness artifact: Movies opens
-faster, so more poster downloads are still queued when that step runs. Once the queue drains, old and new
-code both measure ~80 ms (see `notes-movies-series.md`).
+### Offscreen (second pass)
+
+Same harness and machine for both columns: a 4-core Linux cloud box, about 1.5–2× slower than the PC.
+Each figure is the median of 3 runs, from `tools/perf/cloud_pass2.json`. Rows not listed are within
+noise of each other.
+
+| Path | Before (`74ba5bc`) | After pass 2 |
+|---|---|---|
+| Live TV "All channels" (15k) | 41.5 ms | 19.8 ms (`clean_name` 7× faster: 19.4 → 2.7 ms per 15k names, identical output) |
+| Live filter applied / cleared (12k rows) | 16 / 20 ms | 9 / 9 ms (microbenchmark; harness `live_filter_apply_ms` 25.0 → 20.8) |
+| TV Guide paint | 20.2 ms | 17.2 ms (mid-slot microbenchmark 15.3 → 11.6 ms) |
+| Window syncs/s, OSD up, simulated 50 fps video | 70.2 (GPU measured 70.8 compositions/s) | **50.0**: overlay repaints ride the frames |
+| Overlay repaints/s with the OSD up and no video (paused) | 226 paints, 20.3 syncs | 202 paints, 18.3 syncs (the LIVE dot's 40 ms fallback path) |
+| OSD repeats the channel name beside the card | yes | no (also no WxH beside the 4K badge) |
+| Image art latency, cold → warm disk cache | Live 51 ms, Movies 32 ms, detail 28 ms (median) | warm run: 2 ms, 6 ms, 3 ms; 307 images served from disk |
 
 ---
 
-## DONE (verified offscreen; real GPU where noted)
+## DONE in the second pass (verified offscreen; the GPU items still need the PC)
 
-**Render path** (`player/gl_widget.py`): `paintGL` passes `block_for_target_time=False`. Verified on the
-real GPU: frame pacing unchanged (swap-interval stdev 0.5 → 0.8 ms) and 0 drops.
+### 1. Main window, image pipeline, TV Guide
 
-**Text** (`ui/textfmt.py`): `clean_name` ASCII fast path. Identical output on 200k random strings, about
-2× faster.
+- **M2 disk image cache — verified.** `IPTV_PERF_DATA_DIR` reuses one data dir, and the image server
+  port, across harness runs.
+  - Run 1: 346 writes. Run 2: 307 disk hits; its misses were URLs run 1 never fetched. Run 3: every
+    phase served from disk.
+  - GUI-thread disk I/O: 0.
+  - `IPTV_PERF_CORRUPT=5`: 5 corrupt files detected, deleted and fetched again (5 server requests).
+  - Trim: runs once, off the GUI thread, and a second `schedule_trim()` is a no-op.
+  - Real profile: 0 files written.
+  - `tools/perf/image_cache_check.py` covers the rest: JPEG/PNG choice, original bytes kept, expiry,
+    `.tmp` cleanup, and trim to its goal, oldest first.
+  - **Harness bug fixed:** on Linux the harnesses used to write `~/.config/IPTVPlayer`. They now point
+    the XDG dirs at the temp dir too. (On Windows APPDATA was already redirected.)
+- **M6 TV Guide.**
+  - The now-line and glow paint before the rows; the ruler dot stays on top.
+  - Card fills are opaque, pre-blended with `_over` (hovered rows get their own set), so the line only
+    shows in the gutters.
+  - The elapsed tint is stronger (alpha 64, pre-blended).
+  - Margins use `PAGE_GUTTER` / `PAGE_TOP`, and all three scroll areas are `NoFocus`.
+  - Smooth wheel scrolling: a wheel over the channel column is handed to the grid, so one controller
+    drives both panes and mixed wheeling accumulates.
+  - Paint cost did not regress (see table).
+- **M7.** The image pool stays at 6 threads. 6 threads served a whole harness run, so there is no churn
+  and `setExpiryTimeout` is unchanged. `clear_image_queue` still drops all queued jobs, promoted ones
+  included.
+- **Detail-art priority.**
+  - `run_async(…, priority=)` returns the job, and `workers.promote(job, prio)` moves a still-queued
+    job up.
+  - Detail backdrop, poster and episode stills, plus the now-playing card, ask with priority 1. A URL
+    the grid already queued is promoted too.
+  - Test: with 60 grid jobs queued, a new priority request ran as soon as a worker freed (7th of 61).
+    A promoted grid URL ran in the same next wave and reached both waiters.
+- **M8.**
+  - `clean_name`'s ASCII path has no regex or `translate`: 0 mismatches against the old function on
+    300k random strings.
+  - The channel filter toggles only the rows that change, via `setRowHidden` (no Python item wrapper
+    per row).
+- **Requests.**
+  - `_notice` shadow: already in place.
+  - Live filter "No matches": now the shared `widgets.EmptyState`, as are the loading, empty and error
+    states. The dead `#ChannelState*` QSS is gone.
+- **Screenshots** (`--shots`): Live TV with a very long category name (elides), the no-match state,
+  Guide, Home.
 
-**Foundation** (`theme.py`, `icons.py`, `poster_art.py`, `titlebar.py`, `dialogs.py`, new `motion.py`, new
-`widgets.py`, `DESIGN.md`):
-- `LiveDot` paints its own alpha on a 20 fps timer that runs only while visible. No `QGraphicsOpacityEffect`.
-- `add_shadow` is now a cached, pre-blurred sibling "underlay" widget instead of `QGraphicsDropShadowEffect`.
-  Live graphics effects in the window went from 11 to 1.
-- The app-wide focus-ring event filter is cheaper (dict dispatch).
-- QSS fixes S1, S2, S5, S7, S8, S11, S12, S16 and V10. New tokens `PAGE_GUTTER` / `PAGE_TOP` / `GLASS` /
-  `GLASS_HOVER`, and new objectNames `#RowPaddle` / `#TileMeta` / `#EmptyAction`.
-- Disabled icons dim instead of brightening (S4).
-- Crisp title-bar glyphs, and min/max change colour on hover (S15).
-- Poster art: clip fix (V3/S3), 91 palettes instead of 21 (V14), cached.
-- `motion.py`: smooth wheel scroll, animated scroll bar, cross-fade, fade-in.
-- `widgets.py`: `EmptyState` and carousel paddles with an edge fade.
+### 2. Player overlays (`video_container.py`)
 
-**Home** (`home_page.py`), H1–H12 all done:
-- One page keyline (V1/V2).
-- Logo-toned tiles with a light plate behind dark logos and cached art (V4).
-- Hero tone taken from the logo, one logo, mono "HH:MM – HH:MM · N min left" line (V5).
-- Shelves: no scrollbars, paddles + edge fade, a vertical wheel over a shelf now scrolls the page (V6).
-- In-tile meta line and even shelf pitch (V8).
-- Settings and Search capped at 960 px; duplicate "Account info" entry removed (V11).
-- `EmptyState` everywhere (V13).
-- Tab order and focus fixed; `_ToggleSwitch` is keyboard-operable (S10).
-- Smooth scrolling and page cross-fades, never over the Live/video page.
-- Unchanged rows are not rebuilt; tiles are reused.
+- **O1.**
+  - `_FrameSync` runs deferred overlay repaints at the start of the window's next repaint, which is the
+    next video frame. They are painted in that composition; when there are no frames, they run after
+    40 ms on their own.
+  - It is used by the now-playing LIVE dot (`theme.LiveDot(schedule=…)`) and the 1 s stats readouts.
+  - The stats timer now runs only while the OSD is up, and refreshes the moment it shows.
+  - `gl_widget.py` is untouched.
+- **Shadow radii:** OsdBar 20, NowPlayingCard 14, StatusPanel 14, ReconnectOverlay 16.
+- **O3 = V9.**
+  - The OSD leaves out the channel name while the card shows it, and the WxH readout while the
+    quality badge shows the tier (`OsdBar.set_shown_elsewhere`).
+  - VOD card: a 30×44 cover-cropped, rounded poster and one second line ("Movie · 1993 · 1h 40m" /
+    "S2 · E5 · Title" under the series name).
+  - Live logos: the shared rounded logo tile.
+- **O4.** Every OSD `QPushButton` and slider already had QSS hover. The one custom-painted control, the
+  PiP resize grip, now brightens on hover and while dragging.
+- **O2 skipped (optional).** A ~140 ms fade without a `QGraphicsEffect` needs per-frame snapshots of
+  the OSD, card, gear and their shadow underlays painted over the GL video. That risks flicker and
+  z-order bugs (PiP and fullscreen restacks) that can't be checked without the GPU, and it adds
+  repaints during every show/hide. Not worth it.
+- PiP, fullscreen, `_place_osd` and `set_live_mode` were exercised by the harness: movie, episode, live
+  → PiP → back → fullscreen → back, with screenshots and 0 exceptions.
 
-**Movies / Series** (`vod_page.py`), P1–P11 all done:
-- `PosterTile` is one self-painting widget.
-- Chunked, diff-aware grid builds (24 tiles or 12 ms per event-loop turn).
-- Stripe texture is a cached seamless tile.
-- `PAGE_GUTTER` everywhere.
-- Rails: paddles, horizontal-only wheel.
-- Typography: synopsis 125 %, episode plot 120 %, separate season count.
-- Skeleton count sized to the viewport; `EmptyState` for empty and error states.
-- Fixed library scrollbar gutter and fixed-width search box.
-- Keyboard focus on posters and episode rows.
-- Smooth scrolling; posters fade in when their art arrives.
+### 3. Leftovers
 
-**Main window / network** (`main_window.py`, `xtream/client.py`, new `ui/image_cache.py`):
-- M1: `requests` proxy/env lookup memoised per host. It was reading the registry on every request.
-  0 mismatches across 1,152 equivalence checks.
-- M2: disk cache of downscaled logos and posters (`%LOCALAPPDATA%\IPTVPlayer\cache\img`, about 200 MB cap,
-  14-day refresh, trimmed in the background). Code is in; **its verification is still open (see below)**.
-- M3: the "Trending" shelf no longer duplicates Favorites and is labelled honestly. The hero EPG answer is
-  reused for 60 s instead of re-fetched on every Home visit. Hero programme times are passed through.
-- M4: long category names elide in `#BrowserCatBtn`.
-- M5: channel rows always reserve the programme line (no 9 px jump as EPG arrives); empty EPG shows the
-  category name in a faint colour.
+- **`login.py`:** shadow radii LoginCard 20 and SplashCard 18; `btn_ok` uses radius 12 with the
+  `ACCENT` glow. The disabled `#HeroResume` box is 236×48, the same as enabled.
+- **`theme.py`:**
+  - Removed `#TileCaption` (×2), the `#RowScroll` horizontal-scrollbar rules and `#PosterName[hot]`.
+  - Also removed `#LibraryEmpty` / `#LibraryEmptyBtn`, which have been unused since VOD moved to
+    `EmptyState`.
+  - New token `PAGE_MEASURE = 960`, used by Settings and Search.
+- **`DESIGN.md`:** every note from `notes-home.md` and `notes-movies-series.md`, plus this pass's APIs.
+  Also corrected stale text: the OSD's VOD mode, the Guide's carets (they page by an hour) and
+  `#EpgNowBtn`.
+
+### 4. Audit items
+
+- **V12 done.**
+  - `icons.logo_tile()` is the one small-logo look: a rounded `RAISED` tile, with a light plate under
+    dark logos. It is used by Live rows, Search rows, the Guide's channel column and the now-playing
+    card.
+  - Search rows and the Guide column show real logos. They share the Live list's LRU and fetch path,
+    and only ask for rows on screen: Search after layout and on scroll, the Guide with its EPG
+    request.
+  - The harness now has one near-black fake logo, and the screenshots show it on the plate in the
+    Guide, Search and Live.
+
+### Harness fixes found on the way
+
+These change the meaning of some older metrics:
+
+- **Search:** the step looked for a field that doesn't exist, so it never typed. It now types into
+  `_search_input`, so `search_keystroke_max_ms` exists again.
+- **Settings:** the step called a `HomePage` attribute that doesn't exist, so it measured and grabbed
+  the Guide. It now clicks the sidebar's Settings button and waits out the cross-fade.
 
 ---
 
-## REMAINING WORK (in suggested order)
+## REMAINING WORK
 
-### 1. Main window / image pipeline / TV Guide — files: `ui/main_window.py`, `ui/epg_guide.py`, `ui/workers.py`, `ui/image_cache.py`, `xtream/client.py`
-- [ ] **M2 verify the disk image cache.** Run the offscreen harness twice against the SAME `LOCALAPPDATA`
-      temp dir; the stock harness creates a fresh temp dir each run, so add an env override. The second run
-      must serve logos and posters from disk (count hits via `image_cache` stats) and show them sooner.
-      Also check:
-      - The GUI thread never touches the disk.
-      - Corrupt files are deleted and refetched.
-      - Trim runs once, in the background.
-      - Nothing is written under the real `%APPDATA%` / `%LOCALAPPDATA%` during tests.
-- [ ] **M6 TV Guide now-line** (V7/S13), in `epg_guide.py`. The `_over(base, top, alpha)` helper is already
-      added but not used yet. To do:
-      - Paint the now-line glow and line BEFORE the row loop, and keep the ruler dot on top.
-      - Make the programme-card fills opaque by pre-blending onto APP_BG with `_over`, so the line no longer
-        strikes through on-air titles.
-      - Make the elapsed tint a bit stronger.
-      - Use `theme.PAGE_GUTTER` page margins.
-      - `NoFocus` on the guide's layout-only scroll areas.
-      - `motion.install_smooth_scroll` on its vertical scroll.
-      - Check that the guide's `grab()` paint cost doesn't regress (baseline ~12 ms).
-- [ ] **M7** `workers.py`: keep the image pool bounded (6). If thread creation shows in profiles, lengthen
-      `setExpiryTimeout`. `clear_image_queue` must still work.
-- [ ] **M8 (optional)**: any remaining O(n) Python in `_populate_channels` / `_apply_channel_filter`.
-- [ ] Requests from other notes:
-      - `theme.add_shadow(self._notice, blur=30, y=10, alpha=140, radius=12)`.
-      - Live-filter "No matches" → `widgets.EmptyState`.
-      - Give detail-page art priority over queued grid posters in the image pool (`notes-movies-series.md`).
-- [ ] Full harness run plus screenshots: Live TV with a very long category name, Guide, Home.
+### A. Must be checked on the Windows PC (can't be done in a cloud session)
 
-### 2. Player overlays — file: `ui/video_container.py` (NOT started)
-- [ ] **O1 overlay repaint budget.** The real-GPU numbers are in `tools/perf/gpu_current.json`:
-      `osd_paint_events_per_s` with the OSD up shows a QPushButton ~11/s, `#VideoBadge` 8.4/s and
-      `_WindowGrip` 8.4/s, beyond the expected 50/s video and 16/s LiveDot. Target ≤ ~70 compositions/s
-      for 50 fps video, ideally less.
-      - Update only on real value changes, with small dirty rects and ≤ 4–10 Hz where the visual allows.
-      - Stop timers while the OSD or overlay is hidden; nothing should animate while hidden.
-      - Do not touch `gl_widget.py`.
-- [ ] Pass real corner radii to `add_shadow`: OsdBar `radius=20`, NowPlayingCard `radius=14`, StatusPanel
-      `radius=14`, ReconnectOverlay `radius=16`. Never put a `QGraphicsEffect` back on an overlay.
-- [ ] **O2 (optional)** ~140 ms OSD / now-playing fade. Only do it with painted alpha during the transition
-      (no effects) and with no extra steady-state repaints; otherwise skip.
-- [ ] **O3 = V9:** remove duplicated chrome.
-      - Hide the OSD title and resolution tiers while the now-playing card and VideoBadges already show
-        them.
-      - VOD now-playing card: poster cover-cropped into a ~30×44 rounded slot, plus a second line
-        ("Movie · 1993 · 1h 40m" / "S1 · E3 · title").
-      - Rounded clip on live logos.
-- [ ] **O4:** hover feedback for any custom-painted OSD control not covered by the new QSS.
-- [ ] Verify with `gpu_bench.py` (Windows PC only) and the offscreen harness. Check that the PiP,
-      fullscreen, `_place_osd` and `set_live_mode` paths still work.
-
-### 3. Small leftovers in files nobody owned
-- [ ] `login.py`:
-      - `add_shadow` radii: LoginCard 20, SplashCard 18.
-      - `btn_ok`: `radius=12, color=theme.ACCENT` (violet glow).
-      - Check the `#LoginCard ... HeroResume:disabled` box size (see `notes-foundation-apis.md`).
-- [ ] `theme.py` dead QSS cleanup:
-      - `#TileCaption`.
-      - `#RowScroll QScrollBar:horizontal`, now that every rail hides its bar.
-      - Legacy `QFrame#EmptyState` strip.
-      - `#PosterName[hot="true"]`.
-      - Add a `PAGE_MEASURE = 960` token and use it in `home_page._MEASURE`.
-- [ ] `DESIGN.md`: add the notes listed in `notes-home.md` and `notes-movies-series.md`:
-      - self-painting PosterTile, PosterHoverGlow, tile/episode states
-      - toggle-switch focus
-      - rails and paddles
-      - single-column measure
-      - art fade-in
-      - stripe texture angle
-
-### 4. Audit items deliberately not done (optional, higher risk)
-- [ ] **V12** channel identity: Search rows and the Guide channel column still show call-sign blocks instead
-      of the real logo. Needs visible-rows-only logo fetches through the existing image pool.
-- [ ] **Startup**, about 0.8 s of imports before the window. `requests` alone is ~310 ms, including
-      `charset_normalizer` ~117 ms. `MainWindow()` takes ~200 ms because every page (Movies, Series,
-      Guide, Settings…) is built eagerly. Options: import the main window on a background thread while
-      startup auth runs, or build secondary pages lazily (keep the `set_*` calls buffered). Medium risk.
-- [ ] mpv options (zap speed, `video-sync`, etc.) were measured and deliberately left alone. Local zap is
-      already ~100–120 ms to first frame, mostly NVDEC init, and real-provider behaviour can't be tested
-      without using the account's single connection.
-
-### 5. Must be checked on the Windows PC (cannot be done in a cloud session)
-- [ ] `tools/perf/gpu_bench.py` before and after the player work. It needs Windows, the NVIDIA GPU,
+- [ ] **`tools/perf/gpu_bench.py` after the overlay pass.** It needs Windows, the NVIDIA GPU,
       `libmpv-2.dll` in the repo root and the test media (see `tools/perf/README.md`).
-- [ ] The real app with the real profile. Mind the account's ONE-connection limit: close every other player
-      first. Check:
+  - Expected: `osd_swaps_per_s` ≈ 50, down from 70.8, with 0 dropped / delayed / mistimed frames.
+  - In `gpu_current.json`, a few widgets also repainted ~2.8×/s with the OSD up: a `QPushButton` (11.2/s
+    over four OSD buttons), `#VideoBadge` 8.4/s and `_WindowGrip` 8.4/s. The offscreen harness doesn't
+    reproduce them; it shows only the LiveDot chain and a 1/s badge. Check `osd_paint_events_per_s`. If
+    they persist, find what triggers them: mouse hover over the bar or Windows-style animations are
+    the suspects.
+  - Save the result as `gpu_current.json`.
+- [ ] **The real app with the real profile.** Mind the account's ONE-connection limit: close every
+      other player first. Check:
   - mouse wheel over Home shelves scrolls the page; tilt-wheel and Shift+wheel glide the shelf
   - tooltips are rounded and translucent with no black corners
   - shadows under the OSD and now-playing card look right over real video, with no flicker on
     fullscreen ↔ PiP
-  - shadows at 150 % Windows scaling (the blur now scales with DPR)
+  - shadows at 150 % Windows scaling (the blur scales with DPR)
   - page cross-fades feel right and never happen over video
-  - dark channel logos get the light plate on tiles; the hero colour matches the logo
+  - dark channel logos get the light plate: Home tiles, Live list, Search, Guide, now-playing card
   - every existing title's generated poster art changed once (new palette variety). This is expected.
+  - **new:** the LIVE dot still pulses smoothly over playing video (it now repaints with the frames)
+    and while paused (40 ms fallback)
+  - **new:** the OSD shows no channel name while the now-playing card is up, and no WxH beside the 4K
+    badge; on a narrow window, where the card hides, the name comes back
+  - **new:** VOD card: poster slot + "Movie · year · runtime" / "S · E · title"
+  - **new:** Guide: the now-line shows between rows and never over titles; real logos in the channel
+    column; the wheel over the channel column glides
+  - **new:** Search rows show real logos as they scroll into view
+  - **new:** the second launch shows logos/posters noticeably sooner (disk cache in
+    `%LOCALAPPDATA%\IPTVPlayer\cache\img`, ~200 MB cap)
+  - **new:** opening a movie's detail page while the grid is still loading shows its poster and
+    backdrop first
 - [ ] Startup and first-frame time with the real provider.
+
+### B. Optional, deliberately not done (higher risk)
+
+- [ ] **Startup:** about 0.8 s of imports before the window. `requests` alone is ~310 ms, including
+      `charset_normalizer` ~117 ms. `MainWindow()` takes ~200 ms because every page (Movies, Series,
+      Guide, Settings…) is built eagerly. Options: import the main window on a background thread
+      while startup auth runs, or build secondary pages lazily (keep the `set_*` calls buffered).
+      Medium risk.
+- [ ] **mpv options** (zap speed, `video-sync`, etc.) were measured and deliberately left alone. Local
+      zap is already ~100–120 ms to first frame, mostly NVDEC init, and real-provider behaviour can't
+      be tested without using the account's single connection.
+- [ ] **O2 OSD fade:** skipped, see above.
 
 ---
 
 ## How to verify (offscreen; works in a cloud session)
 ```
 pip install PySide6 requests
-python tools/perf/perf_harness.py out.json --shots shots/      # compare with tools/perf/current_offscreen.json
+python tools/perf/perf_harness.py out.json --shots shots/      # compare with tools/perf/cloud_pass2.json
 python tools/perf/prof_gui.py prof.json                          # images disabled + cProfile dumps (prof_*.txt)
+python tools/perf/image_cache_check.py                           # disk-cache edge cases
 ```
 - `perf_harness.py` boots the real MainWindow offscreen. mpv is stubbed with MagicMock, and a fake provider
   serves logos and posters from a local HTTP server. It never touches the network or the user's data.
-- It must report `"slot_exceptions": 0`. That counts exceptions escaping Qt slots, which PySide otherwise
-  swallows.
+  - Warm-cache and corrupt-file runs: see `IPTV_PERF_DATA_DIR` / `IPTV_PERF_CORRUPT` in
+    `tools/perf/README.md`.
+- It must report `"slot_exceptions": 0` (exceptions escaping Qt slots, which PySide otherwise swallows)
+  and `"real_profile_files_written": 0`.
+- Player overlays: `osd_video50_window_syncs_per_s` should stay ≈ 50. Anything above that is an overlay
+  composing on its own over the video.
+- A Linux box needs `libegl1` (and the usual Qt runtime libraries) for PySide6 offscreen.
 - Offscreen renders use the bundled fonts. Arabic and emoji show as boxes offscreen; that is not a bug.
 - Known: the harness process sometimes segfaults at exit, after writing its JSON. This happens with the
   old code too.
 
 ## Rules that bit before (keep them)
 - Never `QGraphicsEffect` on anything that updates often or overlaps the video.
+- Anything that animates or ticks over the video repaints through the player's `_FrameSync`, so it rides
+  the video frames.
 - After `layout.takeAt(i)` + `setParent(None)`, `item.widget()` returns None; capture it once.
 - A slot that calls back into a public method re-emitting the same signal = silent fatal recursion. Keep
   `HomePage.show_live()` (no signal) and `_go_live()` (emits) separate.
 - Never hand-roll `WM_NCHITTEST`; use `startSystemMove` / `startSystemResize`.
 - `faulthandler` `all_threads` must stay False on Windows (libmpv LuaJIT SEH exceptions).
+- Harness steps that look up widgets with `getattr(..., None)` fail silently. Check that a step actually
+  ran (its metric exists, and its screenshot shows the right page).
 - Repo rule: no AI or co-author trailers in commit messages. Never commit `.claude/`,
   `claude agent assistant(do not push gh)/`, `shots_dup.png`, `libmpv-2.dll` or anything with credentials.

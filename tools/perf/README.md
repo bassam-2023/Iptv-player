@@ -4,13 +4,31 @@ Development-only tools (not part of the app or the installer).
 
 | Script | Runs where | What it measures |
 |---|---|---|
-| `perf_harness.py out.json [--shots DIR]` | anywhere with PySide6 (offscreen) | Real `MainWindow` with mpv stubbed and a fake provider: 15k live channels, 6k movies, 2.5k series, logos and posters from a local HTTP server. Times hot paths and `grab()` paint costs. Reports `slot_exceptions` and `qt_warnings`. |
+| `perf_harness.py out.json [--shots DIR]` | anywhere with PySide6 (offscreen) | Real `MainWindow` with mpv stubbed and a fake provider: 15k live channels, 6k movies, 2.5k series, logos and posters from a local HTTP server. Times hot paths and `grab()` paint costs. Also reports the image pipeline (disk-cache stats, per-phase art latency, GUI-thread disk I/O, trim calls, pool threads), the player overlays with the OSD up (per-widget paint rates, overlay-only window syncs, window syncs under a simulated 50 fps video — target ~50), files written to the real profile (must be 0), `slot_exceptions` and `qt_warnings`. With `--shots`, also the movie / episode / live / PiP / fullscreen player, a long category name and a filter with no match. |
+| `image_cache_check.py` | anywhere with PySide6 | Edge cases of `ui/image_cache.py` the harness can't reach (JPEG/PNG choice, original bytes kept, expiry, corrupt files, `.tmp` cleanup, size-bounded trim). Exits 1 on a failed check. |
 | `prof_gui.py out.json` | anywhere with PySide6 (offscreen) | Same, with images disabled, plus cProfile dumps `prof_*.txt` of the main paths (clean GUI-thread profiles). |
 | `gpu_bench.py out.json [--secs 12] [--shot f.png]` | Windows PC with the GPU and `libmpv-2.dll` in the repo root | Real `MainWindow` + libmpv playing a local 4K test stream from a throttled local HTTP server (fake provider, never the real account). Reports first-frame / zap latency, dropped / delayed / mistimed frames, `frameSwapped` intervals, paintGL ms/s, GUI event-loop lag (idle / scrolling / OSD visible) and per-widget paint rates with the OSD up. Opens a visible window for ~40 s. |
 
-All three point `APPDATA` / `LOCALAPPDATA` at a fresh temp dir, so the real profile is never read or
-written. On first run, `config.migrate_legacy_data()` may copy old dev files from `iptv_player/` into that
-temp dir; delete `%TEMP%\iptv_perf_*` / `iptv_gpu_*` afterwards.
+All of them point `APPDATA` / `LOCALAPPDATA` (Windows) and `XDG_CONFIG_HOME` / `XDG_STATE_HOME` (Linux)
+at a fresh temp dir, so the real profile is never read or written. On first run,
+`config.migrate_legacy_data()` may copy old dev files from `iptv_player/` into that temp dir; delete
+`%TEMP%\iptv_perf_*` / `iptv_gpu_*` afterwards.
+
+`perf_harness.py` environment options:
+
+| Variable | Effect |
+|---|---|
+| `IPTV_PERF_DATA_DIR=<dir>` | Reuse `<dir>` instead of a fresh temp dir (refused if it is a real profile location). The image server keeps its port across runs, so a second run starts with the first run's disk image cache (`img_cache_hits`, `art_*_from_disk`). |
+| `IPTV_PERF_CORRUPT=N` | Before booting, overwrite the cached files of N row logos with garbage; `img_corrupt_refetched_ok` must equal `img_corrupt_planted`. |
+
+```
+set IPTV_PERF_DATA_DIR=%TEMP%\iptv_perf_warm
+python tools/perf/perf_harness.py cold.json
+python tools/perf/perf_harness.py warm.json
+set IPTV_PERF_CORRUPT=5
+python tools/perf/perf_harness.py corrupt.json
+set IPTV_PERF_CORRUPT=
+```
 
 Test media for `gpu_bench.py` (ffmpeg with NVENC). The output path `tools/perf/media/` is gitignored; set
 `IPTV_TEST_MEDIA` to use another file.
@@ -24,6 +42,7 @@ Reference results:
 | File | Contents |
 |---|---|
 | `baseline_before.json` | offscreen, before the pass |
-| `current_offscreen.json` | offscreen, current tree |
+| `current_offscreen.json` | offscreen, end of the first pass (Windows dev PC; older harness — no image/OSD metrics) |
 | `gpu_after_render_fix.json` | GPU, after the render fix only |
-| `gpu_current.json` | GPU, after the shared theme fixes (LiveDot + shadow underlay) |
+| `gpu_current.json` | GPU, after the shared theme fixes (LiveDot + shadow underlay) — before the player-overlay pass |
+| `cloud_pass2.json` | offscreen, median of 3 runs of the current harness on a Linux cloud box: before vs after the second pass (compare the two columns only) |
