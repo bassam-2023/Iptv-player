@@ -33,7 +33,7 @@ import logging
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -136,6 +136,60 @@ class _ElidedLabel(QLabel):
                 text, self.foregroundRole(),
             )
         p.end()
+
+
+class _FrameSync(QObject):
+    """Folds overlay repaints into the video's own frame repaints.
+
+    Over the GL video every window repaint is one composition of the video
+    texture plus every overlay, so a 20 fps LIVE-dot pulse or the 1 s stats
+    readouts repainting on their own add compositions on top of the video's
+    ~50/s. ``call_soon(fn)`` instead runs ``fn`` (something that calls
+    ``update()``) the moment the window starts its next repaint — normally
+    the next video frame, at most one frame later. The window's update
+    request is still pending then, so the overlay is painted in that same
+    pass. Paused or stalled video repaints nothing: ``fn`` then runs on its
+    own after ``_MAX_WAIT_MS``. Each callable runs once per batch however
+    often it was queued. The window filter is installed only while
+    something is pending (PiP re-flags the same window object, so it stays
+    valid)."""
+
+    _MAX_WAIT_MS = 40
+
+    def __init__(self, owner: QWidget) -> None:
+        super().__init__(owner)
+        self._owner = owner
+        self._window: QWidget | None = None
+        self._pending: dict = {}  # ordered set of callables
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self._MAX_WAIT_MS)
+        self._timer.timeout.connect(self._run)
+
+    def call_soon(self, fn) -> None:
+        self._pending[fn] = None
+        if self._window is None:
+            self._window = self._owner.window()
+            self._window.installEventFilter(self)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.UpdateRequest and obj is self._window:
+            self._run()
+        return False
+
+    def _run(self) -> None:
+        self._timer.stop()
+        if self._window is not None:
+            self._window.removeEventFilter(self)
+            self._window = None
+        pending, self._pending = self._pending, {}
+        for fn in pending:
+            try:
+                fn()
+            except RuntimeError:  # the receiving widget's C++ side is gone
+                pass
 
 
 class _Spinner(QWidget):
@@ -297,9 +351,13 @@ class OsdBar(QWidget):
         self._controller = controller
         self._channel_name = ""
         self._res_text = ""
+        # V9: what the now-playing card / a quality badge already shows
+        # (set_shown_elsewhere); the OSD leaves those readouts out.
+        self._title_elsewhere = False
+        self._res_elsewhere = False
         self.setStyleSheet(theme.OSD_STYLE)
         # Matches the design's `0 16px 40px rgba(0,0,0,.5)` box-shadow exactly.
-        theme.add_shadow(self, blur=40, y=16, alpha=128)
+        theme.add_shadow(self, blur=40, y=16, alpha=128, radius=20)  # #OsdBar r20
 
         # Primary (play/pause) vs. secondary (pip/fullscreen) icon sizes —
         # matches the design's ctlBtn(ic, big): big=18px, secondary=15px. The
@@ -549,6 +607,15 @@ class OsdBar(QWidget):
             self.lbl_res.setText(text)
             self._refit()
 
+    def set_shown_elsewhere(self, title: bool, res: bool) -> None:
+        """Leave out the channel name while the now-playing card shows it
+        and the WxH readout while a quality badge shows the tier — every
+        text run over the video is overlay area to compose, and saying it
+        twice is noise."""
+        if (title, res) != (self._title_elsewhere, self._res_elsewhere):
+            self._title_elsewhere, self._res_elsewhere = title, res
+            self._refit()
+
     def update_live_stats(self, size: tuple[int, int] | None, behind: float | None) -> None:
         """Refresh the in-video resolution readout and the behind-live readout."""
         self._set_resolution(size)
@@ -686,11 +753,12 @@ class OsdBar(QWidget):
         # (key, extra width when shown, is it wanted at all in this mode)
         # Widths include the spacing each group adds to the row.
         tiers = [
-            ("res", self.lbl_res.sizeHint().width() + sp, bool(self._res_text)),
+            ("res", self.lbl_res.sizeHint().width() + sp,
+             bool(self._res_text) and not self._res_elsewhere),
             ("delay", self.delay_box.sizeHint().width() + sp, live and self._delay_has_data),
-            # The name goes early: the now-playing card already shows it
-            # whenever there's room for the card.
-            ("name", sp, True),
+            # The name goes early, and not at all while the now-playing card
+            # shows it (set_shown_elsewhere).
+            ("name", sp, not self._title_elsewhere),
             ("vol", self.slider_vol.width() + self._vol_row.spacing(), True),
             ("lowlat", self.btn_lowlat.sizeHint().width() + sp, live),
             ("skip", 2 * (38 + self._play_row.spacing()), True),
@@ -822,7 +890,7 @@ class StatusPanel(QFrame):
         lay.setSpacing(12)
         lay.addWidget(self._spinner, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self._label, 1)
-        theme.add_shadow(self, blur=36, y=12, alpha=120)
+        theme.add_shadow(self, blur=36, y=12, alpha=120, radius=14)  # #VideoStatusPanel r14
         self.hide()
 
     def set_status(self, text: str, busy: bool) -> None:
@@ -971,7 +1039,7 @@ class ReconnectOverlay(QWidget):
         self._btn_gap = QSpacerItem(0, 18, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         lay.addItem(self._btn_gap)
         lay.addWidget(self._retry, 0, Qt.AlignmentFlag.AlignHCenter)
-        theme.add_shadow(self, blur=44, y=16, alpha=140)
+        theme.add_shadow(self, blur=44, y=16, alpha=140, radius=16)  # #ReconnectPanel r16
         self.hide()
 
     def show_reconnecting(self, attempt: int) -> None:
@@ -1110,6 +1178,8 @@ class _ResizeHandle(QWidget):
         self._dir = direction
         self.setCursor(QCursor(_RESIZE_CURSORS[direction]))
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        if direction == "bottomright":  # the one visible grip brightens on hover
+            self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.hide()
         self._start_global = None
         self._start_rect: QRect | None = None
@@ -1120,10 +1190,17 @@ class _ResizeHandle(QWidget):
         p = QPainter(self)
         w, h = self.width(), self.height()
         c = QColor(theme.TEXT_HI)
-        c.setAlpha(95)
+        c.setAlpha(230 if self.underMouse() or self._start_rect is not None else 95)
         p.fillRect(w - 10, h - 4, 7, 2, c)
         p.fillRect(w - 4, h - 10, 2, 7, c)
         p.end()
+
+    def event(self, event) -> bool:  # noqa: A003
+        if self._dir == "bottomright" and event.type() in (
+            QEvent.Type.HoverEnter, QEvent.Type.HoverLeave
+        ):
+            self.update()
+        return super().event(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1142,6 +1219,8 @@ class _ResizeHandle(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         self._start_rect = None
+        if self._dir == "bottomright":
+            self.update()
 
     def _compute(self, dx: int, dy: int) -> QRect:
         r = self._start_rect
@@ -1273,23 +1352,64 @@ class VideoBadges(QWidget):
         self.adjustSize()
 
 
+def _rounded_art(pix: QPixmap, size: QSize, radius: float, cover: bool) -> QPixmap:
+    """``pix`` fitted into a ``size`` tile with rounded corners, at the
+    screen's pixel ratio: ``cover`` crops it to fill the tile (a poster),
+    otherwise it is fitted whole and centred (a channel logo)."""
+    dpr = device_pixel_ratio()
+    w, h = size.width(), size.height()
+    out = QPixmap(round(w * dpr), round(h * dpr))
+    out.setDevicePixelRatio(dpr)
+    out.fill(Qt.GlobalColor.transparent)
+    mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if cover
+            else Qt.AspectRatioMode.KeepAspectRatio)
+    scaled = pix.scaled(out.size(), mode, Qt.TransformationMode.SmoothTransformation)
+    sw, sh = scaled.width() / dpr, scaled.height() / dpr
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(0, 0, w, h), radius, radius)
+    p.setClipPath(clip)
+    p.drawPixmap(QRectF((w - sw) / 2, (h - sh) / 2, sw, sh), scaled, QRectF(scaled.rect()))
+    p.end()
+    return out
+
+
+def _fmt_runtime(seconds: float) -> str:
+    """``1h 40m`` / ``45m`` for the VOD card's second line."""
+    mins = max(1, round(seconds / 60))
+    return f"{mins // 60}h {mins % 60:02d}m" if mins >= 60 else f"{mins}m"
+
+
 class NowPlayingCard(QWidget):
     """Top-left video overlay: channel logo/initials + name + LIVE pill, the
     current programme, and a start—progress—end time row. Shows/hides with the
-    OSD. Data is fed in by the main window (logo + EPG); no network here."""
+    OSD. Data is fed in by the main window (logo + EPG); no network here.
+
+    VOD (V9): a 2:3 poster slot instead of the square logo, and one quiet
+    second line — "Movie · 1993 · 1h 40m" / "S1 · E3 · Pilot" — instead of
+    the programme + time row (``set_vod_details`` / ``set_runtime``)."""
 
     MAX_WIDTH = 440
     MIN_WIDTH = 240  # below this the owner hides the card instead
+    # Art slots (#NowPlayingLogo, 1px border, radius 10 / 8 in QSS).
+    _LOGO = QSize(44, 44)
+    _POSTER = QSize(30, 44)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, frame_sync: _FrameSync | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("NowPlayingCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._has_channel = False
+        self._vod = False
+        self._vod_parts: list[str] | None = None
+        self._vod_runtime = False  # append the runtime once mpv knows it
+        self._runtime = ""
 
         self._logo = QLabel(self)
         self._logo.setObjectName("NowPlayingLogo")
-        self._logo.setFixedSize(44, 44)
+        self._logo.setFixedSize(self._LOGO)
         self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # Long names/programmes elide with "…" to the card's width instead of
@@ -1305,7 +1425,9 @@ class NowPlayingCard(QWidget):
         live_row = QHBoxLayout(self._live)
         live_row.setContentsMargins(0, 0, 0, 0)
         live_row.setSpacing(4)
-        live_row.addWidget(theme.LiveDot(theme.LIVE, 5), 0, Qt.AlignmentFlag.AlignVCenter)
+        # The pulse repaints ride the video frames (no compositions of its own).
+        dot = theme.LiveDot(theme.LIVE, 5, schedule=frame_sync.call_soon if frame_sync else None)
+        live_row.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
         live_text = QLabel("LIVE")
         live_text.setObjectName("LiveChipRedText")
         live_text.setFont(theme.mono(9, QFont.Weight.Bold))
@@ -1357,7 +1479,7 @@ class NowPlayingCard(QWidget):
         root.addWidget(self._logo, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(col, 1)
         self.setMaximumWidth(self.MAX_WIDTH)
-        theme.add_shadow(self, blur=36, y=12, alpha=110)
+        theme.add_shadow(self, blur=36, y=12, alpha=110, radius=14)  # #NowPlayingCard r14
         self.hide()
 
     def set_max_width(self, width: int) -> None:
@@ -1380,32 +1502,70 @@ class NowPlayingCard(QWidget):
         self._has_channel = bool(name)
         self._name.setText(clean_name(name))
         self._live.setVisible(live)  # a movie/episode isn't "LIVE"
+        self._set_vod(not live)
         if logo is not None and not logo.isNull():
             self.set_logo(logo)
         elif live and number:
             # The design's mono channel-number tile until a real logo lands.
             self._logo.setPixmap(_number_tile(str(number), 44))
+        elif live:
+            self._logo.setPixmap(placeholder_pixmap(name, self._LOGO, 10, 15))
         else:
-            self._logo.setPixmap(placeholder_pixmap(name, QSize(44, 44), 10, 15))
+            self._logo.setPixmap(placeholder_pixmap(name, self._POSTER, 8, 12))
         self.clear_program()
+        self._fit_content()
+
+    def _set_vod(self, vod: bool) -> None:
+        """Square logo slot (live) or 2:3 poster slot (movie / episode)."""
+        self._vod_parts, self._runtime = None, ""
+        if vod == self._vod:
+            return
+        self._vod = vod
+        self._logo.setFixedSize(self._POSTER if vod else self._LOGO)
+        self._logo.setProperty("vod", vod)
+        self._logo.style().unpolish(self._logo)
+        self._logo.style().polish(self._logo)
+
+    def set_vod_details(self, title: str, parts: list[str], runtime: bool = True) -> None:
+        """VOD: the card's title (the movie, or the series of an episode)
+        and its second line from ``parts`` ("Movie", "1993"), joined by
+        " · "; ``runtime`` appends the length once mpv knows it."""
+        if title:
+            self._name.setText(clean_name(title))
+        self._vod_parts = [p for p in parts if p]
+        self._vod_runtime = runtime
+        self._show_vod_line()
+
+    def set_runtime(self, seconds: float | None) -> None:
+        """The playing title's duration (VOD stats tick); shown once."""
+        if self._vod_parts is None or not self._vod_runtime or self._runtime or not seconds:
+            return
+        self._runtime = _fmt_runtime(seconds)
+        self._show_vod_line()
+
+    def _show_vod_line(self) -> None:
+        line = " · ".join(self._vod_parts + ([self._runtime] if self._runtime else []))
+        self._program.setText(line)
+        self._program.setVisible(bool(line))
+        self._time_box.hide()
         self._fit_content()
 
     def clear(self) -> None:
         """Forget the channel (nothing loaded any more) and hide."""
         self._has_channel = False
         self._name.setText("")
+        self._vod_parts, self._runtime = None, ""
         self.clear_program()
         self.hide()
 
     def set_logo(self, logo: QPixmap) -> None:
+        """A real logo (fitted whole) or, for VOD, the poster (cover-cropped)
+        — inside the slot's 1px border, corners rounded to match it, so an
+        opaque square logo or a poster never shows hard corners."""
         if logo is not None and not logo.isNull():
-            self._logo.setPixmap(
-                logo.scaled(
-                    QSize(44, 44),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+            slot = self._POSTER if self._vod else self._LOGO
+            inner = QSize(slot.width() - 2, slot.height() - 2)
+            self._logo.setPixmap(_rounded_art(logo, inner, 7 if self._vod else 9, cover=self._vod))
 
     def set_program(
         self, program: str | None, start: str, end: str, fraction: float
@@ -1475,7 +1635,9 @@ class VideoContainer(QWidget):
         self.status_panel = StatusPanel(self)
         self.reconnect = ReconnectOverlay(controller, self)
         self.toast = Toast(self)
-        self.now_playing = NowPlayingCard(self)
+        # Overlay repaints that can wait a frame ride the video's own repaints.
+        self._frame_sync = _FrameSync(self)
+        self.now_playing = NowPlayingCard(self, self._frame_sync)
         # Small top-right utility button (reload channel / toggle HLS) — the
         # design's player screen keeps small icon buttons floating over the
         # video rather than a separate header strip; MainWindow attaches the
@@ -1493,6 +1655,7 @@ class VideoContainer(QWidget):
         self.badges = VideoBadges(self)
         self.badges.hide()
         self.gear_btn.installEventFilter(self)
+        self.now_playing.installEventFilter(self)  # its width decides badge room
         # Eight border resize grips (shown only in PiP).
         self._resize_handles = [_ResizeHandle(self, d) for d in _RESIZE_DIRECTIONS]
 
@@ -1518,11 +1681,15 @@ class VideoContainer(QWidget):
         self._drag_keepalive.timeout.connect(self.video.update)
 
         # Live stats (resolution + behind-live / VOD timeline) refresh loop.
-        # Runs only while something is loaded AND this view is on screen —
-        # see _sync_stats_timer.
+        # Runs only while something is loaded, this view is on screen AND
+        # the OSD (which shows every readout it feeds) is up — see
+        # _sync_stats_timer.
+        # Each tick's label/bar repaints wait for the next video frame.
         self._stats_timer = QTimer(self)
         self._stats_timer.setInterval(_STATS_INTERVAL_MS)
-        self._stats_timer.timeout.connect(self._update_live_stats)
+        self._stats_timer.timeout.connect(
+            lambda: self._frame_sync.call_soon(self._update_live_stats)
+        )
 
         # Controller / watchdog wiring.
         controller.channel_changed.connect(self._on_channel_changed)
@@ -1657,7 +1824,10 @@ class VideoContainer(QWidget):
         self._sync_stats_timer()
 
     def _sync_stats_timer(self) -> None:
-        want = self.isVisible() and self._controller.current_stream is not None
+        want = (
+            self.isVisible() and self._controller.current_stream is not None
+            and not self.osd.isHidden()
+        )
         if want and not self._stats_timer.isActive():
             self._stats_timer.start()
             self._update_live_stats()  # don't wait a whole tick to fill in
@@ -1668,24 +1838,30 @@ class VideoContainer(QWidget):
     def _sync_badges(self) -> None:
         """Place the quality badges left of the gear and show them exactly
         when the gear shows — unless they'd collide with the now-playing card
-        or there's nothing to say yet."""
+        or there's nothing to say yet. Also tells the OSD which readouts the
+        card / badges already carry (V9), judged for the OSD-up state so the
+        answer doesn't flip as the overlays auto-hide."""
         b, g = self.badges, self.gear_btn
         b.adjustSize()
         x = g.x() - b.width() - 10
         b.move(x, g.y() + (g.height() - b.height()) // 2)
         card = self.now_playing
-        clear = card.isHidden() or x > card.geometry().right() + 16
-        want = g.isVisible() and clear and b._key is not None and any(
-            w.isVisibleTo(b) for w in (b._res, b._fps)
-        )
+        beside_card = x > card.geometry().right() + 16
+        has_content = b._key is not None and any(w.isVisibleTo(b) for w in (b._res, b._fps))
+        want = g.isVisible() and (card.isHidden() or beside_card) and has_content
         if want != b.isVisible():
             b.setVisible(want)
         if want:
             b.raise_()
+        card_up = card.has_channel() and self._card_fits()
+        res_badge = (not self._pip and has_content and b._res.isVisibleTo(b)
+                     and (beside_card or not card_up))
+        self.osd.set_shown_elsewhere(card_up, res_badge)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is self.gear_btn:
-            if event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Move):
+        if obj is self.gear_btn or obj is self.now_playing:
+            if event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Move,
+                                QEvent.Type.Resize):
                 self._sync_badges()
             return False
         if obj is self.video:
@@ -1777,6 +1953,7 @@ class VideoContainer(QWidget):
             self.now_playing.hide()
             self.gear_btn.hide()
             self.unsetCursor()
+            self._sync_stats_timer()
         self._sync_idle_visibility()
 
     def is_idle(self) -> bool:
@@ -1868,6 +2045,7 @@ class VideoContainer(QWidget):
             else:
                 self._reveal_overlays()
             self.unsetCursor()
+            self._sync_stats_timer()  # fresh readouts the moment it shows
         self._hide_timer.start(_OSD_HIDE_MS)
 
     def _reveal_overlays(self) -> None:
@@ -1896,6 +2074,7 @@ class VideoContainer(QWidget):
         self.osd.hide()
         self.now_playing.hide()
         self.gear_btn.hide()
+        self._sync_stats_timer()  # nothing on screen to refresh
         if self._fullscreen:
             self.setCursor(QCursor(Qt.CursorShape.BlankCursor))
 
@@ -1925,6 +2104,7 @@ class VideoContainer(QWidget):
                 self.channel_label.flash(display)
             self._show_osd()
             self._reveal_overlays()
+        self._sync_badges()  # the OSD's name/res tiers follow the new card
         if not getattr(self._controller, "has_started", False):
             verb = "Tuning in to" if live else "Loading"
             self.show_status(f"{verb} {display}…" if display else "Connecting…")
@@ -1982,7 +2162,9 @@ class VideoContainer(QWidget):
         self._sync_badges()
         if not c.is_live:
             # VOD: drive the seek timeline instead of the live readouts.
-            self.osd.update_vod_stats(c.video_size(), c.position(), c.duration())
+            dur = c.duration()
+            self.osd.update_vod_stats(c.video_size(), c.position(), dur)
+            self.now_playing.set_runtime(dur)
             return
         behind = c.seconds_behind_live()
         self.osd.update_live_stats(c.video_size(), behind)

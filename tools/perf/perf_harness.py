@@ -673,6 +673,111 @@ for ph, rows in by_phase.items():
 if CORRUPT:
     RESULTS["img_corrupt_planted"] = len(CORRUPT)
     RESULTS["img_corrupt_refetched_ok"] = sum(1 for p in CORRUPT if not QImage(p).isNull())
+# Player overlays with the OSD up (last, so no earlier timing shifts).
+# 1) No video frames: the overlays' OWN repaint traffic, per widget.
+# 2) A simulated 50 fps video (the fake video widget updated every 20 ms):
+#    window syncs/s. On the real GPU every sync is one composition of the
+#    video texture + overlays, so syncs above 50/s are overlay-only
+#    compositions (the target is ~50: overlay repaints ride the frames).
+from collections import Counter  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QTimer  # noqa: E402
+
+PAINTS: Counter = Counter()
+SYNCS = [0]
+
+
+class _PaintCounter(QObject):
+    def eventFilter(self, obj, ev):  # noqa: N802
+        t = ev.type()
+        if t == QEvent.Type.Paint:
+            PAINTS[f"{type(obj).__name__}#{obj.objectName()}"] += 1
+        elif t == QEvent.Type.UpdateRequest and obj is w:
+            SYNCS[0] += 1
+        return False
+
+
+w._home._go_live()
+w._play_stream(LIVE[7])
+w.controller.playback_started.emit()
+w.controller.watchdog.stop()  # the fake mpv never advances: no "Reconnecting…"
+vc = w.video_container
+vc.reconnect.hide_overlay()
+vc.clear_status()
+keep = QTimer()
+keep.setInterval(250)  # same as gpu_bench: keep the OSD up
+keep.timeout.connect(vc._show_osd)
+vc._show_osd()
+keep.start()
+pump(600)
+_pc = _PaintCounter()
+app.installEventFilter(_pc)
+t_osd = time.perf_counter()
+pump(3000)
+el = time.perf_counter() - t_osd
+app.removeEventFilter(_pc)
+keep.stop()
+RESULTS["osd_overlay_syncs_per_s"] = round(SYNCS[0] / el, 1)
+RESULTS["osd_overlay_paints_per_s"] = round(sum(PAINTS.values()) / el, 1)
+for k, v in PAINTS.most_common(12):
+    RESULTS[f"osd_paint_{k}"] = round(v / el, 1)
+frames = QTimer()
+frames.setTimerType(Qt.TimerType.PreciseTimer)
+frames.setInterval(20)
+frames.timeout.connect(vc.video.update)
+SYNCS[0] = 0
+frames.start()
+keep.start()
+pump(300)
+app.installEventFilter(_pc)
+t_osd = time.perf_counter()
+n0, s0 = 0, SYNCS[0]
+pump(3000)
+el = time.perf_counter() - t_osd
+app.removeEventFilter(_pc)
+frames.stop()
+keep.stop()
+RESULTS["osd_video50_window_syncs_per_s"] = round((SYNCS[0] - s0) / el, 1)
+RESULTS["osd_visible"] = int(vc.osd.isVisible() and vc.now_playing.isVisible())
+if SHOTS:
+    grab_cost(vc, "player_osd", n=1)
+
+# player paths: VOD card (poster slot + second line), PiP and fullscreen round
+# trips; screenshots only, but exceptions here count like everywhere else
+from iptv_player.xtream.models import Episode as _Ep  # noqa: E402
+
+def _player_shot(name: str) -> None:
+    w.controller.playback_started.emit()
+    w.controller.watchdog.stop()
+    vc.reconnect.hide_overlay()
+    vc.clear_status()
+    vc._show_osd()
+    pump(400)
+    vc._update_live_stats()
+    pump(50)
+    if SHOTS:
+        grab_cost(vc, name, n=1)
+
+
+w._play_media(MOVIES[3], resume=False)
+_player_shot("player_vod")
+w._play_media(_Ep(id=777001, title="The Long Night", season=2, episode=5, container="mkv",
+                  duration="00:52:00", icon=f"{IMG}/poster5.png", series_name="Arena Show 2"),
+              resume=False)
+_player_shot("player_episode")
+w._play_stream(LIVE[9])
+_player_shot("player_live")
+w._set_pip(True)
+pump(200)
+_player_shot("player_pip")
+w._set_pip(False)
+pump(200)
+w._set_fullscreen(True)
+pump(200)
+_player_shot("player_fullscreen")
+w._set_fullscreen(False)
+pump(200)
+RESULTS["osd_name_shown_with_card"] = int(vc.osd.lbl_channel.isVisible() and vc.now_playing.isVisible())
+
 _after = _snapshot(_REAL_DIRS)
 RESULTS["real_profile_files_written"] = sum(1 for p, v in _after.items() if _REAL_BEFORE.get(p) != v)
 

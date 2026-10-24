@@ -1850,6 +1850,18 @@ class MainWindow(QMainWindow):
         self.controller.load(shim, url)
         self._vod_meta = meta
         self._progress_timer.start()
+        # Card: the movie / the series as the title, plus one quiet line
+        # (V9) — the OSD leaves the name out while the card shows it.
+        if hasattr(item, "season"):  # Episode
+            series, title = getattr(item, "series_name", "") or "", clean_name(item.title)
+            tag = f"S{item.season} · E{item.episode}"
+            self.video_container.now_playing.set_vod_details(
+                series or title, [tag, title if series else ""], runtime=False
+            )
+        else:
+            self.video_container.now_playing.set_vod_details(
+                item.name, ["Movie", getattr(item, "year", None) or ""]
+            )
         # Poster/still for the now-playing overlay (EPG doesn't apply to VOD).
         if getattr(item, "icon", None):
             self._load_card_logo(

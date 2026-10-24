@@ -24,6 +24,7 @@ import math
 import os
 import tempfile
 from collections import OrderedDict
+from collections.abc import Callable
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, QPixmap
@@ -441,16 +442,26 @@ class LiveDot(QWidget):
     more) — no QGraphicsOpacityEffect, which re-rendered the whole parent
     card (and, over the video, the window) on every animation tick. The
     timer runs only while the dot is visible (Qt sends hide events to
-    children when an ancestor hides)."""
+    children when an ancestor hides).
+
+    ``schedule(fn)``, when given, defers each repaint: the dot hands it a
+    callable that repaints, and ``schedule`` decides when to run it — over
+    the GL video, folded into the next video frame's repaint so the pulse
+    never costs a window composition of its own (video_container's
+    ``_FrameSync.call_soon``)."""
 
     _PERIOD_MS = 1600
     _TICK_MS = 50
     _LOW = 0.35  # opacity at the bottom of the pulse
 
-    def __init__(self, color: str = LIVE, size: int = 6, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, color: str = LIVE, size: int = 6, parent: QWidget | None = None,
+        *, schedule: Callable[[Callable[[], None]], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._color = QColor(color)
         self.setFixedSize(size, size)
+        self._schedule = schedule
         self._alpha = self._color.alpha()
         self._clock = QElapsedTimer()
         self._clock.start()
@@ -465,10 +476,15 @@ class LiveDot(QWidget):
         return round(self._color.alpha() * (self._LOW + (1.0 - self._LOW) * k))
 
     def _tick(self) -> None:
-        a = self._phase_alpha()
-        if a != self._alpha:
-            self._alpha = a
-            self.update()
+        if self._phase_alpha() != self._alpha:
+            if self._schedule is None:
+                self._repaint()
+            else:
+                self._schedule(self._repaint)
+
+    def _repaint(self) -> None:
+        self._alpha = self._phase_alpha()  # the phase when it actually paints
+        self.update()
 
     def showEvent(self, event) -> None:  # noqa: N802
         self._alpha = self._phase_alpha()
@@ -738,6 +754,7 @@ QPushButton#WinClose:pressed {{ background: {_rgba(DANGER, 170)}; }}
 #NowPlayingLogo {{
     background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 10px;
 }}
+#NowPlayingLogo[vod="true"] {{ border-radius: 8px; }}  /* 30x44 poster slot */
 #NowPlayingName {{ color: {TEXT_HI}; font-size: 16px; font-weight: 700; }}
 #NowPlayingProgram {{ color: {TEXT}; font-size: 12.5px; font-weight: 500; }}
 #NowPlayingTime {{ color: {TEXT_DIM}; }}
