@@ -37,7 +37,7 @@ class EmptyState(QWidget):
     objectNames (styled in theme._qss_home / _qss_vod): ``#EmptyState``,
     ``#EmptyIcon`` (48px ACCENT_FILL tile, radius 14), ``#EmptyTitle``
     (15px/700 TEXT_HI), ``#EmptyHint`` (13px TEXT_DIM), ``#EmptyAction``
-    (the secondary LibraryEmptyBtn look). ``framed=True`` adds the dashed
+    (the secondary button look shared with ``#LibraryMoreBtn``). ``framed=True`` adds the dashed
     SURFACE card (use inside a shelf/row, not for a whole-page state).
     ``top_margin`` is the gap above the icon (48 for a page, less in a row).
     The widget expands horizontally; its content column is at most

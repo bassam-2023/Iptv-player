@@ -66,10 +66,13 @@ The single source of truth for how the app looks. **All** styling flows from
 | Glass   | `GLASS` `rgba(255,255,255,31)` · `GLASS_HOVER` `rgba(255,255,255,48)` | | translucent secondary buttons over artwork (`SpotGlassBtn`, `HeroSecondary`, `FeaturedDetailsBtn`): hover **brightens** the glass, never swaps to an opaque slab |
 | Gradient| `GRAD_ACCENT` (violet, ~135deg diagonal) · `GRAD_HERO` (deep violet, diagonal) | | buttons / hero |
 | Layout  | `PAGE_GUTTER` `40` · `PAGE_TOP` `26` | | page content keyline (left/right) and top inset for every sidebar page |
+|         | `PAGE_MEASURE` `960` | | max content width of single-column pages (Settings, Search) |
 
 **Radii:** controls 10 · cards/tiles 12–14 · hero/panels 16–20 · pills 999.
 **Spacing:** 8-based — 8 / 12 / 16 / 20 / 24 / 34; page gutter = `theme.PAGE_GUTTER`
 (40), page top = `theme.PAGE_TOP` (26) — use the tokens, not literals.
+Single-column pages (Settings, Search) cap their content at `theme.PAGE_MEASURE`
+(960) on the left keyline; they never centre it.
 
 ## Active / selected convention
 
@@ -107,9 +110,11 @@ The single source of truth for how the app looks. **All** styling flows from
   deletion. Pass `radius` = the widget's QSS border-radius. The shadow draws in
   the parent, so leave room around the card (a parent that clips, clips the
   shadow — same as before). Calling it again updates the parameters.
-- `theme.LiveDot(color, size)` → the pulsing LIVE dot: paints its own alpha
-  (cosine ease 1→.35→1 over 1.6s) at ~20 fps, repainting only its own pixels;
-  its timer runs only while it is visible.
+- `theme.LiveDot(color, size, *, schedule=None)` → the pulsing LIVE dot:
+  paints its own alpha (cosine ease 1→.35→1 over 1.6s) at ~20 fps, repainting
+  only its own pixels; its timer runs only while it is visible. Over the
+  video pass `schedule=` (the player's `_FrameSync.call_soon`) so each repaint
+  waits for the next video frame instead of costing a composition of its own.
 - `theme.add_glow(widget, color, blur=10, alpha=200)` → symmetric colored halo
   (`QGraphicsDropShadowEffect`, no offset) — e.g. the violet ring around a
   checked `AccentSwatch` in Settings > Appearance.
@@ -173,7 +178,10 @@ Both modules are import-light (theme/icons only — never a page module).
   hosts the GL video. Re-entrant.
 - `motion.fade_in(widget, duration_ms=180)` → `Fader` — call when an image
   arrives; in `paintEvent` use `p.setOpacity(fader.value())`. Repaints only
-  while fading.
+  while fading. **Art arrival:** poster / backdrop / episode-still art
+  cross-fades (180 ms) from what was on screen (the generative stand-in) only
+  when something of that title was already painted; cached art on open and
+  art for off-screen / pooled tiles shows instantly (no animation object).
 - `widgets.EmptyState(icon, title, hint="", action=None, parent=None, *,
   framed=False, top_margin=48, max_width=420)` — 48px `#EmptyIcon` tile
   (`nav_icon` kind, `ACCENT_FILL`, radius 14) + `#EmptyTitle` (15/700) +
@@ -187,10 +195,15 @@ Both modules are import-light (theme/icons only — never a page module).
   can scroll, paging by one viewport minus one card; a 40px `APP_BG` fade on
   the right edge while more content exists. Never in the Tab chain. Pair with
   `motion.install_smooth_scroll(scroll, Qt.Orientation.Horizontal)`.
+- **Rails** (Home shelves, genre chips, season tabs, cast, More like this):
+  no scrollbar, paddles + edge fade, horizontal smooth scroll. A rail consumes
+  only horizontal wheel input (tilt, touchpad, Shift+wheel); a plain vertical
+  wheel over it scrolls the page. Rails and page scrollers are `NoFocus`
+  (layout only — their cards are the Tab stops and scroll into view).
 - New objectNames: `#RowPaddle`, `#TileMeta` (11px `TEXT_DIM` second line
   inside a home tile, under `#TileNameLand`), `#EmptyState`/`#EmptyIcon`/
-  `#EmptyTitle`/`#EmptyHint`/`#EmptyAction` (`#EmptyAction` aliases the
-  `LibraryEmptyBtn` look).
+  `#EmptyTitle`/`#EmptyHint`/`#EmptyAction` (`#EmptyAction` shares the
+  `#LibraryMoreBtn` secondary-button look).
 - `theme.GRAD_ACCENT`, `theme.GRAD_HERO` — gradient strings for `qlineargradient`.
 
 ## Runtime theming, focus & shared infrastructure
@@ -242,8 +255,18 @@ which would also ring every clicked button.
 **Images & threads.** `workers.run_async(fn, …, pool="image")` runs logo/poster
 downloads on a dedicated 6-thread pool so they never queue ahead of API calls;
 `workers.clear_image_queue()` drops queued image jobs (page switch, shutdown).
+`run_async(…, priority=1)` starts before every queued priority-0 job, and
+`workers.promote(job, priority)` moves a still-queued one up: a detail page's
+own art (backdrop, poster, episode stills) and the now-playing card ask with
+priority 1 (`_ArtLoader(url, cb, priority)` / `_load_card_logo(url, cb,
+priority)`), so they never wait behind a grid's worth of posters — even when
+the grid already queued that same URL.
 Decode + downscale happens off the GUI thread as a `QImage`
 (`main_window._fetch_image`); only `QPixmap.fromImage` runs on the GUI thread.
+`ui/image_cache.py` keeps the downscaled copies on disk
+(`%LOCALAPPDATA%\IPTVPlayer\cache\img`, ~200 MB, 14-day refresh, one
+background trim per session) — worker threads only; the GUI thread never
+touches the disk.
 Generated art is DPR-aware (`icons._hidpi`, `icons.device_pixel_ratio()`) —
 allocate `size × dpr` device pixels and `setDevicePixelRatio(dpr)`.
 
@@ -299,7 +322,9 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   window would otherwise need). Edge/corner resize via invisible `_WindowGrip`
   children calling `QWindow.startSystemResize()` (never raw WM_NCHITTEST/
   ctypes struct reads — those crash native-side with no Python traceback).
-- **Sidebar:** `#Sidebar`, `NavButton` (`:hover`/`:checked`), `SoonBadge`,
+- **Sidebar:** `#Sidebar`, `NavButton` (`:hover`/`:checked`; `_NavButton`
+  paints its own keyboard focus ring — 1px `ACCENT_LINE`, radius 10 — since
+  its reserved left border would make a QSS ring lopsided), `SoonBadge`,
   two-line wordmark `#BrandWord` ("IPTV." + accent dot) / `#BrandSub`
   ("PLAYER", mono, tracked) — matches the design's sidebar() exactly, incl.
   the item list (Home, Live TV, Movies, Series, Favorites, Search + Settings
@@ -351,7 +376,7 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   avatar + `#SpotProfileName` + a drawn `caret` glyph. Below: `#SectionTitle`
   carousels whose headers may add a `#SeeAll`>`#SeeAllText`+`chevron` "See all"
   link (`_SectionHeader`); carousels of **landscape tiles**
-  `#TileCol`>`#BackdropTile` (+`TileNameLand`/`TileCaption` and `LiveChip`/`HdChip`/
+  `#TileCol`>`#BackdropTile` (+`TileNameLand`/`TileMeta` and `LiveChip`/`HdChip`/
   `UhdChip`) via `#RowScroll`/`#RowInner`; compact `#PlaylistCard`
   (`[active="true"]`, +`#PlaylistName`/`#PlaylistMeta`) + `#AddCardNew` at the
   bottom; `#EmptyTitle`/`#EmptyHint`. (`#StatCard`/`#StatLabel`/`#StatValue`
@@ -376,6 +401,22 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   below, this is the *small* chip family, not `#LivePill`). Small floating
   `#VideoGearBtn` top-right of the video (reload channel / toggle HLS) —
   replaces the old separate header strip; shows/hides with the OSD.
+  Real logos sit inside the 44px slot with a rounded clip (radius 9 inside
+  the 1px border). **VOD:** the slot becomes a 30×44 poster
+  (`#NowPlayingLogo[vod="true"]`, radius 8, art cover-cropped) and the card
+  shows one quiet second line instead of the programme + time row —
+  "Movie · 1993 · 1h 40m" (runtime once mpv knows it) or "S2 · E5 · Title"
+  under the series name (`set_vod_details` / `set_runtime`).
+  **Say it once:** the OSD leaves out the channel name while the card shows
+  it and the WxH readout while the `#VideoBadge` tier shows
+  (`OsdBar.set_shown_elsewhere`, judged for the OSD-up state).
+  **Overlay repaints ride the video frames:** `VideoContainer._frame_sync`
+  (`_FrameSync.call_soon(fn)`) runs a repaint the moment the window starts
+  its next repaint — the video's own frame — so it is composed with that
+  frame instead of adding a composition (fallback after 40 ms when the video
+  is paused). The now-playing LIVE dot and the 1 s stats readouts use it;
+  the stats timer runs only while the OSD is up. Anything new that animates
+  over the video should do the same.
 - **LIVE indicators — three families, don't conflate them** (found by
   diffing exact design rgba values, not just the general look):
   - `#LivePill` (hero eyebrow only) — **pulsing**, translucent red tint
@@ -433,13 +474,12 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   `video_container.skip_back_requested.connect(lambda: self._zap(-1))`) the
   same way it already connects `fullscreen_requested`/`pip_requested`, or the
   buttons render but do nothing when clicked.
-  **VOD mode** (`Stream.kind != "live"` — movies/episodes): `OsdBar.set_vod`
-  hides the live-only controls (Low-Latency pill — its profile reload would
-  restart the file from zero — and both channel-zap skip buttons), the delay
-  readout stays hidden (behind=None), and the top `BufferBar` strip becomes a
-  real playback-position readout (`controller.playback_fraction()`,
-  time-pos/duration) instead of buffer health. `NowPlayingCard.set_live(False)`
-  hides the pulsing LIVE chip. MainWindow's `_vod_mode` also hides the live
+  **VOD mode** (`Stream.kind != "live"` — movies/episodes):
+  `OsdBar.set_live_mode(False)` hides the live-only controls (Low-Latency
+  pill — its profile reload would restart the file from zero — the delay
+  readout and the channel-zap skip pair, replaced by ±10 s seek buttons) and
+  swaps the top `BufferBar` strip for the seek row (`#OsdTimeLabel` position
+  — `#SeekSlider` — duration). The card hides the pulsing LIVE chip for VOD. MainWindow's `_vod_mode` also hides the live
   `#ChannelBrowser` column (the movie isn't one of its channels); playing a
   live channel or clicking sidebar "Live TV" restores it — and the
   fullscreen/PiP exit paths must keep respecting `_vod_mode` when re-showing
@@ -455,17 +495,38 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
 - **TV Guide (`epg_guide.py`, custom-painted from tokens):** page header
   `#EpgTitle`/`#EpgSubtitle` (date + channel count), a `#EpgFilterChip`
   (funnel `nav_icon` + `#EpgFilterChipText`, static "All channels" — visual
-  only, matches the design's position/style), and a day-nav trio: two
-  `#EpgNavBtn` (`chevron_left`/`chevron`) flanking the live `#EpgNowPill`.
-  **The day-nav carets are intentionally non-functional** (no click handler)
-  — this provider's EPG endpoint has no date-scoped query, so wiring them to
-  actually page the grid would show today's programmes mislabeled as another
-  day, which is worse than the gap they're closing. Grid: `#EpgScroll`,
-  `#EpgRuler`, `#EpgChannelCol`, `#EpgGrid`, `#EpgCorner` (panes paint the
-  ruler, channel cells, programme blocks, on-air highlight + red now-line
-  directly).
-- **Movies / Series (`vod_page.py`):** `#PosterCard` (+`#PosterName`/`#PosterMeta`,
-  gold/green/rating chips painted), `#FeaturedBanner` (+`#FeaturedEyebrow`/
+  only, matches the design's position/style), and a nav trio: two
+  `#EpgNavBtn` (`chevron_left`/`chevron`) flanking the `#EpgNowBtn` pill.
+  The provider's EPG has no date-scoped query, so the carets page the
+  ~3.5 h window by an hour and "Now" jumps back to the on-air slot — they
+  never pretend to switch days. Grid: `#EpgScroll`, `#EpgRuler`,
+  `#EpgChannelCol`, `#EpgGrid`, `#EpgCorner` (panes paint the ruler, channel
+  cells, programme blocks, on-air highlight + red now-line directly). The
+  now-line runs **behind** the programme cards: card fills are pre-blended
+  onto the row background (`epg_guide._over`, opaque), so the line shows in
+  the gutters and never strikes through an on-air title; the elapsed part of
+  the on-air card is the in-card "now" cue and the ruler dot caps the line.
+  Page margins are `PAGE_GUTTER`/`PAGE_TOP`; the panes are `NoFocus` and the
+  grid glides on the wheel (a wheel over the channel column is handed to it).
+- **Movies / Series (`vod_page.py`):** `PosterTile` (objectName `PosterTile`)
+  is ONE self-painting widget: art + hover/focus chrome + name + year·genre
+  caption (gold/green/rating chips painted). The caption keeps the
+  `#PosterName` / `#PosterMeta` look — the tile reads both fonts (and line
+  heights) from two polished probe labels, so those two rules must stay in
+  the sheet. **Tile states:** hover = 2px `ACCENT` ring + `ACCENT` wash +
+  play disc + name in `ACCENT_HI`; keyboard focus (`theme.focus_visible`) =
+  the same with a 2px `ACCENT_HI` ring; pressed = `APP_BG` wash;
+  Enter/Space activates. **Hover glow:** one shared, mouse-transparent
+  anchor per tile host (objectName `PosterHoverGlow`) carrying
+  `theme.add_shadow(blur=30, y=0, alpha=95, radius=12, color=ACCENT)`, moved
+  under the hot tile — never a per-tile effect. **Episode rows:** Tab focus,
+  Enter/Space plays; focus = 1px `ACCENT_HI` ring painted over the QSS card;
+  pressed = `ACCENT` wash (alpha 26) + ring. **Library page:** the vertical
+  scrollbar is always on (it paints nothing while there is nothing to
+  scroll), so the header and chips never shift by its width; the search box
+  is a fixed 220px. **Stripe texture:** `_diagonal_stripe` fills from one
+  cached seamless tile (~29.7° rather than exactly 30°, so the tile repeats).
+  `#FeaturedBanner` (+`#FeaturedEyebrow`/
   `#FeaturedTitle`/`#FeaturedMeta` — these three force
   `AlignLeft|AlignAbsolute` + `LayoutDirection.LeftToRight`; **without
   `AlignAbsolute` an Arabic/RTL title re-flows to hug the far right of the
@@ -518,7 +579,11 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   RTL-hugging risk as vod_page.py's labels). Home carousel `#TileNameLand`
   (`_BackdropTile`) has the same fix defensively, even though its 232px fixed
   card width makes the failure mode milder.
-- **Settings:** `#AccountCard` (+`#AccountName`/`#AccountMeta`), `#DecoderPill`
+- **Settings:** `_ToggleSwitch` is 48×30 (a 2px ring margin around the
+  44×26 track): Tab focus, Space/Enter toggles, `ACCENT_HI` track on hover
+  when on / `TOGGLE_OFF` mixed 25% toward `TEXT_DIM` when off, and a 2px
+  `ACCENT_LINE` ring (radius 15) while `theme.focus_visible`.
+  `#AccountCard` (+`#AccountName`/`#AccountMeta`), `#DecoderPill`
   (`[hw]`), `AccentSwatch` (`[tone=…]`) — checked swatch gets a white QSS ring
   **plus** `theme.add_glow(swatch, theme.ACCENT)` toggled on/off per-swatch in
   code (swapped, never stacked) for the design's soft violet halo — `DensitySeg`,
@@ -552,7 +617,9 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
 1. Build the widget; give every styled part a **semantic objectName**.
 2. Add its rules to `theme.STYLESHEET` using **tokens only**.
 3. Numbers → `theme.mono()`. Shadows → `theme.add_shadow()`. Margins →
-   `theme.PAGE_GUTTER`/`PAGE_TOP`. Scroll areas → `motion.install_smooth_scroll`.
-   Empty/error states → `widgets.EmptyState`.
+   `theme.PAGE_GUTTER`/`PAGE_TOP` (single column: cap at `PAGE_MEASURE`).
+   Scroll areas → `motion.install_smooth_scroll`. Empty/error states →
+   `widgets.EmptyState`. Anything animating over the video → the player's
+   `_FrameSync`.
 4. Run the app (or render it offscreen with `QWidget.grab().save(...)`) and confirm
    it matches this system before moving on.

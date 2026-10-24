@@ -113,6 +113,9 @@ GLASS_HOVER = "rgba(255,255,255,48)"    # ~19% hovered glass fill
 # pages never makes the content's left edge jump (DESIGN.md "Spacing").
 PAGE_GUTTER = 40
 PAGE_TOP = 26
+# Single-column pages (Settings, Search) cap their content at this width on
+# the PAGE_GUTTER keyline, so lines stay readable on a wide window.
+PAGE_MEASURE = 960
 
 # Gradients
 GRAD_HERO   = ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -959,13 +962,6 @@ QPushButton#HeroResume[variant="series"] {{ padding: 11px 25px; }}
 #RowScroll {{ background: transparent; border: none; }}
 #RowScroll > QWidget {{ background: transparent; }}
 #RowInner {{ background: transparent; }}
-#RowScroll QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px 4px; }}
-#RowScroll QScrollBar::handle:horizontal {{
-    background: rgba(255,255,255,28); border-radius: 4px; min-width: 40px;
-}}
-#RowScroll QScrollBar::handle:horizontal:hover {{ background: {ACCENT_LINE}; }}
-#RowScroll QScrollBar::add-line:horizontal,
-#RowScroll QScrollBar::sub-line:horizontal {{ width: 0; }}
 
 /* Empty states */
 #EmptyTitle {{ color: {TEXT_HI}; font-size: 15px; font-weight: 700; }}
@@ -1207,7 +1203,6 @@ QPushButton#SpotGlassBtn:hover {{
 #PlaylistIcon {{ background: {RAISED}; border-radius: 11px; }}
 #PlaylistIcon[active="true"] {{ background: {GRAD_ACCENT}; }}
 #TileCol {{ background: transparent; }}
-#TileCaption {{ color: {TEXT_DIM}; font-size: 12px; background: transparent; }}
 
 /* ====================================================================== */
 /*  Landscape backdrop tiles (carousels)                                  */
@@ -1520,10 +1515,9 @@ def _qss_home() -> str:
     color: {WHITE}; background: {_rgba(APP_BG, 184)};
     border-radius: 6px; padding: 3px 7px; font-weight: 700;
 }}
-#TileCaption {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
 
-/* ---- empty states (widgets.EmptyState; the dashed card only paints on a
-   styled frame — EmptyState(framed=True) or a legacy QFrame#EmptyState) ---- */
+/* ---- empty states (widgets.EmptyState; the dashed card only paints when
+   it is a styled frame — EmptyState(framed=True)) ---- */
 #EmptyState {{ background: {SURFACE}; border: 1px dashed {BORDER_STRONG}; border-radius: 14px; }}
 #EmptyIcon {{ background: {ACCENT_FILL}; border: 1px solid {ACCENT_LINE}; border-radius: 14px; }}
 #EmptyTitle, #EmptyHint {{ background: transparent; }}
@@ -1602,9 +1596,6 @@ QPushButton#EpgPopupWatch:pressed {{ background: {GRAD_ACCENT_PRESS}; }}
 def _qss_vod() -> str:
     """Movies / Series library + detail pages."""
     return f"""
-/* Poster caption turns accent while its tile is hovered (the art box paints
-   its own ring — QSS can't reach under the cover art). */
-#PosterName[hot="true"] {{ color: {ACCENT_HI}; }}
 /* Long hero titles step down a size (vod_page._FitTitle) instead of
    overflowing their fixed-height hero. */
 #DetailTitle[fit="1"] {{ font-size: 36px; letter-spacing: -0.9px; }}
@@ -1619,18 +1610,15 @@ QPushButton#LibrarySortBtn {{
 }}
 QPushButton#LibrarySortBtn:hover {{ color: {TEXT_HI}; border-color: {ACCENT_LINE}; background: {RAISED}; }}
 QPushButton#LibrarySortBtn:pressed {{ background: {ACCENT_FILL}; border-color: {ACCENT}; }}
-/* Empty / no-results / error panel in place of the poster grid. */
-#LibraryEmpty {{
-    background: {SURFACE}; border: 1px dashed {BORDER_STRONG}; border-radius: 16px;
-}}
-QPushButton#LibraryEmptyBtn, QPushButton#LibraryMoreBtn, QPushButton#EmptyAction {{
+/* Secondary buttons: "Load more" under the grid and the EmptyState action. */
+QPushButton#LibraryMoreBtn, QPushButton#EmptyAction {{
     color: {TEXT_HI}; background: {CARD}; border: 1px solid {BORDER};
     border-radius: 11px; padding: 10px 22px; font-size: 13px; font-weight: 600; min-width: 0;
 }}
-QPushButton#LibraryEmptyBtn:hover, QPushButton#LibraryMoreBtn:hover, QPushButton#EmptyAction:hover {{
+QPushButton#LibraryMoreBtn:hover, QPushButton#EmptyAction:hover {{
     border-color: {ACCENT_LINE}; background: {RAISED};
 }}
-QPushButton#LibraryEmptyBtn:pressed, QPushButton#LibraryMoreBtn:pressed, QPushButton#EmptyAction:pressed {{
+QPushButton#LibraryMoreBtn:pressed, QPushButton#EmptyAction:pressed {{
     background: {ACCENT_FILL}; border-color: {ACCENT};
 }}
 QPushButton#LibraryMoreBtn {{ color: {TEXT}; padding: 10px 26px; }}
@@ -1858,7 +1846,7 @@ QPushButton#HeroSecondary[focusVisible="true"], QPushButton#FeaturedDetailsBtn[f
 QPushButton#LoginCancelBtn[focusVisible="true"], QPushButton#VideoGearBtn[focusVisible="true"],
 QPushButton#SpotGlassBtn[focusVisible="true"], QPushButton#GenreChip[focusVisible="true"],
 QPushButton#SeasonTab[focusVisible="true"], QPushButton#LibrarySortBtn[focusVisible="true"],
-QPushButton#LibraryEmptyBtn[focusVisible="true"], QPushButton#LibraryMoreBtn[focusVisible="true"],
+QPushButton#LibraryMoreBtn[focusVisible="true"],
 QPushButton#EmptyAction[focusVisible="true"],
 QPushButton#DownloadBtn[focusVisible="true"], QPushButton#DownloadAltBtn[focusVisible="true"] {{
     border-color: {ACCENT};

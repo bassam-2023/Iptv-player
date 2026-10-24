@@ -174,7 +174,7 @@ class ProfileDialog(QDialog):
         card = QFrame()
         card.setObjectName("LoginCard")
         card.setFixedWidth(440)
-        theme.add_shadow(card, blur=70, y=30, alpha=128)
+        theme.add_shadow(card, blur=70, y=30, alpha=128, radius=20)  # #LoginCard r20
         self._card = card  # geometry read back in paintEvent() for the glow
         cl = QVBoxLayout(card)
         cl.setContentsMargins(34, 34, 34, 26)
@@ -281,7 +281,7 @@ class ProfileDialog(QDialog):
         # (0 12px 28px rgba(124,108,255,.42)) -- a per-instance effect, not a
         # shared QSS rule, since #HeroResume is also reused undecorated
         # elsewhere (home_page.py) and QSS has no box-shadow anyway.
-        theme.add_shadow(self.btn_ok, blur=28, y=12, alpha=107)
+        theme.add_shadow(self.btn_ok, blur=28, y=12, alpha=107, radius=12, color=theme.ACCENT)
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
         buttons.addWidget(self.btn_cancel)
@@ -597,7 +597,7 @@ class ConnectingSplash(QWidget):
         card = QFrame()
         card.setObjectName("SplashCard")
         card.setFixedWidth(self._CARD_W)
-        theme.add_shadow(card, blur=48, y=16, alpha=140)
+        theme.add_shadow(card, blur=48, y=16, alpha=140, radius=18)  # #SplashCard r18
         cl = QVBoxLayout(card)
         cl.setContentsMargins(28, 28, 28, 22)
         cl.setSpacing(0)

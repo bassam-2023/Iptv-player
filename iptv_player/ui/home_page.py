@@ -88,7 +88,6 @@ _SEARCH_FILTERS = [
     ("Playlists", "playlist"), ("Movies", "movie"), ("Series", "series"),
 ]
 _FAV_GAP = 16                # Favorites grid gutter
-_MEASURE = 960               # max width of single-column pages (Settings, Search)
 
 # content-stack page indices
 (PAGE_DASH, PAGE_LIVE, PAGE_FAV, PAGE_SEARCH, PAGE_SETTINGS, PAGE_GUIDE,
@@ -1779,13 +1778,13 @@ class HomePage(QWidget):
     def _build_search_page(self) -> QWidget:
         page = QWidget()
         page.setObjectName("DashContent")
-        # one reading column on the page keyline, capped at _MEASURE (V11):
+        # one reading column on the page keyline, capped at theme.PAGE_MEASURE (V11):
         # a 1,300px-wide result row made the eye jump from name to chip
         outer = QHBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         column = QWidget()
-        column.setMaximumWidth(_MEASURE + 2 * theme.PAGE_GUTTER)
+        column.setMaximumWidth(theme.PAGE_MEASURE + 2 * theme.PAGE_GUTTER)
         outer.addWidget(column, 1)
         outer.addStretch(0)
         body = QVBoxLayout(column)
@@ -2162,10 +2161,10 @@ class HomePage(QWidget):
         scroll = _page_scroll(QScrollArea())
         content = QWidget()
         content.setObjectName("DashContent")
-        # one column on the page keyline, capped at _MEASURE (V11): a toggle
+        # one column on the page keyline, capped at theme.PAGE_MEASURE (V11): a toggle
         # 1,200px right of its label is an eye jump per row. The scroll area
         # keeps the content left-aligned; the viewport (APP_BG) fills the rest.
-        content.setMaximumWidth(_MEASURE + 2 * theme.PAGE_GUTTER)
+        content.setMaximumWidth(theme.PAGE_MEASURE + 2 * theme.PAGE_GUTTER)
         body = QVBoxLayout(content)
         body.setContentsMargins(theme.PAGE_GUTTER, theme.PAGE_TOP, theme.PAGE_GUTTER, 30)
         body.setSpacing(16)

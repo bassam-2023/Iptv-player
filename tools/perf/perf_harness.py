@@ -20,7 +20,6 @@ Environment:
 from __future__ import annotations
 
 import http.server
-import io
 import json
 import os
 import random
@@ -619,9 +618,9 @@ pump(300)
 grab_cost(w, "guide")
 
 with timed("settings_open_ms"):
-    w._home._show_page(w._home.PAGE_SETTINGS) if hasattr(w._home, "PAGE_SETTINGS") else None
+    w._home._nav_settings.click()  # the sidebar's own path (page + nav state)
     settle()
-pump(50)
+pump(250)  # past the 150 ms page cross-fade
 grab_cost(w, "settings")
 
 # image pipeline: how long until all on-screen home logos arrive
@@ -743,8 +742,6 @@ if SHOTS:
 
 # player paths: VOD card (poster slot + second line), PiP and fullscreen round
 # trips; screenshots only, but exceptions here count like everywhere else
-from iptv_player.xtream.models import Episode as _Ep  # noqa: E402
-
 def _player_shot(name: str) -> None:
     w.controller.playback_started.emit()
     w.controller.watchdog.stop()
@@ -760,7 +757,7 @@ def _player_shot(name: str) -> None:
 
 w._play_media(MOVIES[3], resume=False)
 _player_shot("player_vod")
-w._play_media(_Ep(id=777001, title="The Long Night", season=2, episode=5, container="mkv",
+w._play_media(Episode(id=777001, title="The Long Night", season=2, episode=5, container="mkv",
                   duration="00:52:00", icon=f"{IMG}/poster5.png", series_name="Arena Show 2"),
               resume=False)
 _player_shot("player_episode")

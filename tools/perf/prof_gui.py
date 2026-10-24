@@ -10,7 +10,6 @@ Never touches the network or the user's real profile (APPDATA -> temp dir).
 from __future__ import annotations
 
 import http.server
-import io
 import json
 import os
 import random
@@ -476,9 +475,9 @@ pump(300)
 grab_cost(w, "guide")
 
 with timed("settings_open_ms"):
-    w._home._show_page(w._home.PAGE_SETTINGS) if hasattr(w._home, "PAGE_SETTINGS") else None
+    w._home._nav_settings.click()  # the sidebar's own path (page + nav state)
     settle()
-pump(50)
+pump(250)  # past the 150 ms page cross-fade
 grab_cost(w, "settings")
 
 # image pipeline: how long until all on-screen home logos arrive
