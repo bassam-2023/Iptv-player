@@ -141,13 +141,21 @@ def timed(name: str):
 # --------------------------------------------------------------------------- #
 # local image server: /img/<n>.png -> a 512x512 PNG (or 300x450 poster)
 # --------------------------------------------------------------------------- #
-def _png(w: int, h: int, hue: int) -> bytes:
+def _png(w: int, h: int, hue: int, dark: bool = False) -> bytes:
     img = QImage(w, h, QImage.Format.Format_ARGB32)
-    img.fill(QColor.fromHsl(hue % 360, 160, 120))
-    p = QPainter(img)
-    p.setPen(QColor("white"))
-    p.drawEllipse(w // 4, h // 4, w // 2, h // 2)
-    p.end()
+    if dark:  # a black wordmark-style logo on transparency (needs the light plate)
+        img.fill(QColor(0, 0, 0, 0))
+        p = QPainter(img)
+        p.setBrush(QColor("#111318"))
+        p.setPen(QColor("#111318"))
+        p.drawRoundedRect(w // 8, h // 3, w * 3 // 4, h // 3, 20, 20)
+        p.end()
+    else:
+        img.fill(QColor.fromHsl(hue % 360, 160, 120))
+        p = QPainter(img)
+        p.setPen(QColor("white"))
+        p.drawEllipse(w // 4, h // 4, w // 2, h // 2)
+        p.end()
     ba = QByteArray()
     buf = QBuffer(ba)
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -155,7 +163,7 @@ def _png(w: int, h: int, hue: int) -> bytes:
     return bytes(ba)
 
 
-_LOGO = [_png(512, 512, h * 37) for h in range(8)]
+_LOGO = [_png(512, 512, h * 37, dark=h == 7) for h in range(8)]
 _POSTER = [_png(400, 600, h * 53) for h in range(8)]
 
 
@@ -596,7 +604,7 @@ with timed("search_open_ms"):
     w._home._open_search()
     settle()
 pump(50)
-search_edit = getattr(w._home, "_search_edit", None) or getattr(w._home, "search_edit", None)
+search_edit = getattr(w._home, "_search_input", None)  # the page's DashSearch field
 if search_edit is not None:
     times = []
     for ch in "sport":

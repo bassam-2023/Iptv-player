@@ -64,7 +64,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
-from .icons import device_pixel_ratio, nav_icon, osd_icon, placeholder_pixmap
+from .icons import device_pixel_ratio, logo_tile, nav_icon, osd_icon, placeholder_pixmap
 from .textfmt import clean_name
 
 log = logging.getLogger(__name__)
@@ -1354,8 +1354,8 @@ class VideoBadges(QWidget):
 
 def _rounded_art(pix: QPixmap, size: QSize, radius: float, cover: bool) -> QPixmap:
     """``pix`` fitted into a ``size`` tile with rounded corners, at the
-    screen's pixel ratio: ``cover`` crops it to fill the tile (a poster),
-    otherwise it is fitted whole and centred (a channel logo)."""
+    screen's pixel ratio: ``cover`` crops it to fill the tile (the VOD
+    poster), otherwise it is fitted whole and centred."""
     dpr = device_pixel_ratio()
     w, h = size.width(), size.height()
     out = QPixmap(round(w * dpr), round(h * dpr))
@@ -1559,13 +1559,16 @@ class NowPlayingCard(QWidget):
         self.hide()
 
     def set_logo(self, logo: QPixmap) -> None:
-        """A real logo (fitted whole) or, for VOD, the poster (cover-cropped)
-        — inside the slot's 1px border, corners rounded to match it, so an
-        opaque square logo or a poster never shows hard corners."""
-        if logo is not None and not logo.isNull():
-            slot = self._POSTER if self._vod else self._LOGO
-            inner = QSize(slot.width() - 2, slot.height() - 2)
-            self._logo.setPixmap(_rounded_art(logo, inner, 7 if self._vod else 9, cover=self._vod))
+        """A real logo (the shared logo tile: fitted whole, light plate when
+        it is dark) or, for VOD, the poster (cover-cropped) — inside the
+        slot's 1px border, corners rounded to match it."""
+        if logo is None or logo.isNull():
+            return
+        if self._vod:
+            inner = QSize(self._POSTER.width() - 2, self._POSTER.height() - 2)
+            self._logo.setPixmap(_rounded_art(logo, inner, 7, cover=True))
+        else:
+            self._logo.setPixmap(logo_tile(logo, self._LOGO.width() - 2, 9, inset=4))
 
     def set_program(
         self, program: str | None, start: str, end: str, fraction: float

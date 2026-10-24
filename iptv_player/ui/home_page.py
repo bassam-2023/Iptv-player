@@ -56,6 +56,7 @@ from .icons import (
     channel_icon,
     image_tone,
     logo_plate_needed,
+    logo_tile,
     nav_icon,
     osd_icon,
     paint_hue_block,
@@ -1135,6 +1136,10 @@ class _SearchRow(QFrame):
             logo.setObjectName("SearchRowLogo")
             logo.setFixedSize(40, 40)
             logo.setPixmap(placeholder_pixmap(name, QSize(40, 40), 10, 15))
+        self._logo = logo
+        # a channel's real logo replaces the call-sign block once it is
+        # fetched (HomePage requests it while the row is on screen; V12)
+        self.logo_url = getattr(obj, "icon", None) if kind == "channel" else None
         _left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute
         title = QLabel(_elide(name, 52))
         title.setObjectName("SearchRowName")
@@ -1174,6 +1179,12 @@ class _SearchRow(QFrame):
             switch = QLabel("Switch")
             switch.setObjectName("SearchRowSwitch")
             row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set_logo(self, logo: QPixmap) -> None:
+        """Swap the call-sign block for the channel's real logo (the same
+        tile as the Live list's rows)."""
+        if logo is not None and not logo.isNull():
+            self._logo.setPixmap(logo_tile(logo, 40, 10))
 
     def key(self) -> tuple:
         """Identity of the result, stable across rebuilds of the list."""
@@ -1326,6 +1337,9 @@ class HomePage(QWidget):
         self._search_keys: dict[str, list] = {}
         self._search_key_src: dict[str, tuple] = {}
         self._search_rows: list[_SearchRow] = []
+        # small channel logos: (cached lookup, fetch request) from the host
+        self._row_logo_lookup: Callable[[str | None], QPixmap | None] | None = None
+        self._row_logo_request: Callable[[str], None] | None = None
         self._search_sel = -1
         self._search_last: tuple[str, str] | None = None  # (query, filter) shown
         self._vod_search_requested = False
@@ -1569,6 +1583,23 @@ class HomePage(QWidget):
         self._nav_series.setChecked(True)
         self._show_page(PAGE_SERIES)
         self.series_page.load_requested.emit()
+
+    def set_row_logo_source(
+        self, lookup: Callable[[str | None], QPixmap | None], request: Callable[[str], None]
+    ) -> None:
+        """Small channel logos for Search rows and the Guide's channel column
+        (V12): ``lookup(url)`` returns the cached pixmap or None, ``request(url)``
+        fetches it (the host calls ``row_logo_arrived`` when it lands)."""
+        self._row_logo_lookup, self._row_logo_request = lookup, request
+        self._guide.set_logo_source(lookup, request)
+
+    def row_logo_arrived(self, url: str) -> None:
+        self._guide.logo_arrived(url)
+        if self._row_logo_lookup is None:
+            return
+        for row in self._search_rows:
+            if row.logo_url == url and shiboken6.isValid(row):
+                row.set_logo(self._row_logo_lookup(url))
 
     def set_guide_channels(self, channels) -> None:
         self._guide.set_channels(channels)
@@ -1854,6 +1885,12 @@ class HomePage(QWidget):
         self._results_scroll = scroll
         body.addWidget(scroll, 1)
         body.addStretch(0)
+        # Channel logos for the rows on screen only (after layout / scroll).
+        self._search_logo_timer = QTimer(self)
+        self._search_logo_timer.setSingleShot(True)
+        self._search_logo_timer.setInterval(80)
+        self._search_logo_timer.timeout.connect(self._request_search_logos)
+        scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._search_logo_timer.start())
 
         # Movies/Series pools are only filled once their page has loaded:
         # the first VOD-including search asks for them and re-runs itself
@@ -2081,6 +2118,30 @@ class HomePage(QWidget):
             self._search_rows[keys.index(keep_focus)].setFocus(
                 Qt.FocusReason.OtherFocusReason
             )
+        self._search_logo_timer.start()  # once the new rows are laid out
+
+    def _request_search_logos(self) -> None:
+        """Real logos for the channel rows inside the results viewport:
+        cached ones land now, the rest are fetched (image pool; the host
+        drops repeats and known failures) and land via row_logo_arrived."""
+        lookup, request = self._row_logo_lookup, self._row_logo_request
+        if lookup is None or request is None or self._results_scroll.isHidden():
+            return
+        top = self._results_scroll.verticalScrollBar().value()
+        bottom = top + self._results_scroll.viewport().height()
+        for row in self._search_rows:
+            if not row.logo_url or not shiboken6.isValid(row):
+                continue
+            y = row.y()
+            if y > bottom:
+                break  # rows are in layout order
+            if y + row.height() < top:
+                continue
+            pix = lookup(row.logo_url)
+            if pix is not None:
+                row.set_logo(pix)
+            else:
+                request(row.logo_url)
 
     def _restore_search_scroll(self, row, value: int) -> None:
         if row in self._search_rows and shiboken6.isValid(row):

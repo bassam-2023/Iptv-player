@@ -90,7 +90,8 @@ from ..xtream.models import Episode, Movie, Stream
 from . import download, image_cache, theme
 from .home_page import HomePage
 from .icons import (
-    category_icon, category_kind, favorite_icon, nav_icon, osd_icon, paint_hue_block, win_icon,
+    category_icon, category_kind, favorite_icon, logo_tile, nav_icon, osd_icon, paint_hue_block,
+    win_icon,
 )
 from . import dialogs
 from .menus import add_header
@@ -483,18 +484,10 @@ class _ChannelDelegate(QStyledItemDelegate):
             painter.setBrush(_qcolor(theme.WHITE_HOVER))
             painter.drawRoundedRect(card, 11, 11)
 
-        # Logo tile (real logo on a raised tile) or the gradient placeholder.
+        # Logo tile (the shared look: raised tile, light plate for a dark
+        # logo — cached, one blit) or the gradient placeholder.
         if isinstance(logo, QPixmap) and not logo.isNull():
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(_qcolor(theme.RAISED))
-            painter.drawRoundedRect(box, 10, 10)
-            dpr = logo.devicePixelRatio() or 1.0
-            lw, lh = logo.width() / dpr, logo.height() / dpr
-            inner = box.adjusted(4, 4, -4, -4)
-            scale = min(inner.width() / max(1.0, lw), inner.height() / max(1.0, lh))
-            w, h = lw * scale, lh * scale
-            target = QRectF(inner.center().x() - w / 2, inner.center().y() - h / 2, w, h)
-            painter.drawPixmap(target, logo, QRectF(logo.rect()))
+            painter.drawPixmap(box.topLeft(), logo_tile(logo, _ROW_LOGO, 10))
         else:
             device = painter.device()
             dpr = device.devicePixelRatioF() if device is not None else 1.0
@@ -939,6 +932,9 @@ class MainWindow(QMainWindow):
         # Home page owns the persistent sidebar + every content page
         # (dashboard, Live TV, Favorites, Search, Settings, Guide, VOD…).
         self._home = HomePage(updater.current_version(), logo_loader=self._load_card_logo)
+        # Search rows and the Guide's channel column show the same small
+        # logos as the Live list: one LRU, one fetch path (visible rows only).
+        self._home.set_row_logo_source(self._cached_row_logo, self._load_row_logo)
         self._home.set_live_page(live_page)
         self._wire_home()
 
@@ -3282,11 +3278,16 @@ class MainWindow(QMainWindow):
     def _row_logo(self, row: int) -> QPixmap | None:
         """Downscaled logo for ``row`` if it's cached (delegate paint hook)."""
         stream = self._stream_at_row(row)
-        if stream is None or not stream.icon:
+        return self._cached_row_logo(stream.icon) if stream is not None else None
+
+    def _cached_row_logo(self, url: str | None) -> QPixmap | None:
+        """The downscaled small logo for ``url`` if it's cached (Live rows,
+        Search rows and the Guide's channel column share this LRU)."""
+        if not url:
             return None
-        pix = self._icon_cache.get(stream.icon)
+        pix = self._icon_cache.get(url)
         if pix is not None:
-            self._icon_cache.move_to_end(stream.icon)
+            self._icon_cache.move_to_end(url)
         return pix
 
     def _load_row_logo(self, url: str) -> None:
@@ -3323,6 +3324,7 @@ class MainWindow(QMainWindow):
         while len(self._icon_cache) > _ICON_CACHE_MAX:
             self._icon_cache.popitem(last=False)
         self.list_chan.viewport().update()
+        self._home.row_logo_arrived(url)
 
     # ------------------------------------------------------------------ #
     # Decoder indicator

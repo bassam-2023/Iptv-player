@@ -801,6 +801,58 @@ def logo_plate_needed(luma: float) -> bool:
     return luma < 0.25
 
 
+_LOGO_TILES: OrderedDict = OrderedDict()
+_LOGO_TILES_MAX = 400
+
+
+def logo_tile(logo: QPixmap, edge: int, radius: float, inset: int = 4) -> QPixmap:
+    """A real channel logo as a small rounded ``edge`` px tile — the ONE
+    look for every logo slot (Live list rows, Search rows, the Guide's
+    channel column, the now-playing card): the logo fitted whole inside an
+    ``inset`` margin on a ``RAISED`` tile, or on a light ``TEXT_HI`` plate
+    when it is too dark to read there (``logo_plate_needed``). Rendered at
+    the screen's pixel ratio and cached per (logo, size), so painting it is
+    a single blit. GUI thread only (QPixmap)."""
+    dpr = device_pixel_ratio()
+    key = (logo.cacheKey(), edge, radius, inset, dpr, theme.RAISED, theme.TEXT_HI)
+    tile = _LOGO_TILES.get(key)
+    if tile is not None:
+        _LOGO_TILES.move_to_end(key)
+        return tile
+    tile = QPixmap(round(edge * dpr), round(edge * dpr))
+    tile.setDevicePixelRatio(dpr)
+    tile.fill(Qt.GlobalColor.transparent)
+    p = QPainter(tile)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    box = QRectF(0, 0, edge, edge)
+    _color, luma = image_tone(logo)
+    back = QColor(theme.TEXT_HI)
+    if logo_plate_needed(luma):
+        back.setAlpha(235)
+    else:
+        back = QColor(theme.RAISED)
+    path = QPainterPath()
+    path.addRoundedRect(box, radius, radius)
+    p.fillPath(path, back)
+    inner = box.adjusted(inset, inset, -inset, -inset)
+    size = logo.size().scaled(inner.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+    if not size.isEmpty():
+        scaled = logo.scaled(
+            round(size.width() * dpr), round(size.height() * dpr),
+            Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation,
+        )
+        target = QRectF(inner.center().x() - size.width() / 2,
+                        inner.center().y() - size.height() / 2, size.width(), size.height())
+        p.setClipPath(path)
+        p.drawPixmap(target, scaled, QRectF(scaled.rect()))
+    p.end()
+    _LOGO_TILES[key] = tile
+    while len(_LOGO_TILES) > _LOGO_TILES_MAX:
+        _LOGO_TILES.popitem(last=False)
+    return tile
+
+
 # --------------------------------------------------------------------------- #
 # "Gradient block + call-sign initials" placeholder (used wherever a real logo
 # is missing — channel tiles, hero, now-playing card, VOD/series posters).

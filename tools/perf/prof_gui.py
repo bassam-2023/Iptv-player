@@ -453,7 +453,7 @@ with timed("search_open_ms"):
     w._home._open_search()
     settle()
 pump(50)
-search_edit = getattr(w._home, "_search_edit", None) or getattr(w._home, "search_edit", None)
+search_edit = getattr(w._home, "_search_input", None)  # the page's DashSearch field
 if search_edit is not None:
     times = []
     for ch in "sport":

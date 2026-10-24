@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import motion, theme
-from .icons import nav_icon, placeholder_pixmap
+from .icons import logo_tile, nav_icon, placeholder_pixmap
 from .textfmt import clean_name
 
 PX_PER_MIN = 5.5          # minimum horizontal scale; widened to fill the pane
@@ -243,11 +243,13 @@ class _ColumnCanvas(QWidget):
                     str(ch.num),
                 )
             by = y + (ROW_H - _COL_LOGO) // 2
-            # cached per-name placeholder (same helper as every other logo
-            # fallback in the app, 12px radius)
+            # the channel's real logo (same tile as the Live list), else the
+            # cached per-name placeholder (12px radius, like every fallback)
+            logo = g._logo_for(ch)
             p.drawPixmap(
                 _COL_NUM_W + _COL_GAP, by,
-                placeholder_pixmap(ch.name, QSize(_COL_LOGO, _COL_LOGO), 12, 13),
+                logo_tile(logo, _COL_LOGO, 12) if logo is not None
+                else placeholder_pixmap(ch.name, QSize(_COL_LOGO, _COL_LOGO), 12, 13),
             )
             p.setPen(QColor(theme.TEXT_HI))
             p.setFont(f.name)
@@ -651,6 +653,10 @@ class EpgGuide(QWidget):
         self._details: _DetailCard | None = None
         self._details_row = -1
         self._fills_cache: dict[tuple, tuple[QColor, ...]] = {}
+        # small channel logos from the host (set_logo_source): lookup(url)
+        # -> cached pixmap or None, request(url) -> fetch it (visible rows)
+        self._logo_lookup = None
+        self._logo_request = None
 
         self._ruler = _RulerCanvas(self)
         self._column = _ColumnCanvas(self)
@@ -909,6 +915,32 @@ class EpgGuide(QWidget):
                 self._column.update(self._row_rect(row, COL_W))
                 break
 
+    def set_logo_source(self, lookup, request) -> None:
+        """Real logos for the channel column: ``lookup(url)`` returns the
+        host's cached pixmap or None; ``request(url)`` fetches it — asked
+        only for rows on screen; ``logo_arrived(url)`` repaints them."""
+        self._logo_lookup, self._logo_request = lookup, request
+
+    def _logo_for(self, channel):
+        icon = getattr(channel, "icon", None)
+        if not icon or self._logo_lookup is None:
+            return None
+        return self._logo_lookup(icon)
+
+    def logo_arrived(self, url: str) -> None:
+        for row in self._visible_rows():
+            if getattr(self._channels[row], "icon", None) == url:
+                self._column.update(self._row_rect(row, COL_W))
+
+    def _visible_rows(self) -> range:
+        if not self._channels:
+            return range(0)
+        top = self._grid_sa.verticalScrollBar().value()
+        height = self._grid_sa.viewport().height()
+        first = max(0, top // ROW_STRIDE)
+        last = min(len(self._channels) - 1, (top + height) // ROW_STRIDE + 1)
+        return range(first, last + 1)
+
     def set_current(self, stream_id: int | None) -> None:
         """Highlight the channel that is playing (accent row + rail)."""
         if stream_id != self._current_id:
@@ -966,18 +998,16 @@ class EpgGuide(QWidget):
             self._pulse.stop()
 
     def _request_visible(self) -> None:
-        if not self._channels:
-            return
-        top = self._grid_sa.verticalScrollBar().value()
-        height = self._grid_sa.viewport().height()
-        first = max(0, top // ROW_STRIDE)
-        last = min(len(self._channels) - 1, (top + height) // ROW_STRIDE + 1)
+        """EPG (and logos) for the rows on screen only."""
         now = time.time()
-        for i in range(first, last + 1):
-            sid = self._channels[i].id
-            if sid not in self._requested:
-                self._requested[sid] = now
-                self.epg_requested.emit(sid)
+        for i in self._visible_rows():
+            ch = self._channels[i]
+            if ch.id not in self._requested:
+                self._requested[ch.id] = now
+                self.epg_requested.emit(ch.id)
+            icon = getattr(ch, "icon", None)
+            if icon and self._logo_request is not None and self._logo_lookup(icon) is None:
+                self._logo_request(icon)  # the host drops repeats / known failures
 
     def _on_tick(self) -> None:
         # roll the window forward once "now" drifts past its back margin

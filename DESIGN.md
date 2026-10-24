@@ -151,6 +151,12 @@ Single-column pages (Settings, Search) cap their content at `theme.PAGE_MEASURE`
   Use it to tint a logo tile / the hero from the logo itself.
   `icons.logo_plate_needed(luma)` → True (luma < 0.25) when a dark logo would
   vanish on a dark tile: draw it on a light `TEXT_HI` plate.
+- `icons.logo_tile(logo, edge, radius, inset=4)` → the ONE small-logo look
+  (Live list rows 38px, Search rows 40px, the Guide's channel column 38px,
+  the now-playing card 42px): the logo fitted whole on a rounded `RAISED`
+  tile, or on the light plate when `logo_plate_needed`; cached per (logo,
+  size, dpr), so painting it is one blit. A channel looks the same on every
+  screen.
 - **Tooltips** are rounded cards like the menus: `_TabFocusStyle.polish`
   makes the `QTipLabel` frameless + translucent and `_TipCardPainter` paints
   the `CARD` fill + `ACCENT_LINE` hairline (radius 8); `QToolTip` QSS only
@@ -283,10 +289,15 @@ window notice). Never let a failure end in a silent black screen.
 
 Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. So:
 
-- **Never fake a logo.** Small logo slots (list rows, the hero's logo tile,
-  the EPG) still use the **per-channel gradient block + 2–3 letter call-sign**
-  (`icons.placeholder_pixmap`). The now-playing card shows the **channel number
-  in a mono tile** instead while a live channel has no logo.
+- **Never fake a logo.** Small logo slots (Live list rows, Search rows, the
+  Guide's channel column, the hero's logo tile) show the channel's **real
+  logo** (`icons.logo_tile`) once it is fetched, and the **per-channel gradient
+  block + 2–3 letter call-sign** (`icons.placeholder_pixmap`) until then or
+  when there is none. Search rows and the Guide share the Live list's bounded
+  logo LRU and fetch path (`MainWindow._cached_row_logo` / `_load_row_logo`,
+  handed to `HomePage.set_row_logo_source`), and only ever ask for the rows
+  on screen. The now-playing card shows the **channel number in a mono tile**
+  instead while a live channel has no logo.
 - **Generative art for big surfaces (`ui/poster_art.py`).** Posters, episode
   thumbnails, home tiles (`_BackdropTile`), the hero key-art card and the
   featured banner paint `paint_poster_art(p, rect, name)` when no real art
