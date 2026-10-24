@@ -221,6 +221,9 @@ import iptv_player.config as _cfgmod  # noqa: E402
 
 _cfgmod.migrate_legacy_data = lambda: None  # never copy the old dev config (it holds credentials) into the temp dir
 from iptv_player.ui import main_window as mw  # noqa: E402
+
+# Never query GitHub / open an UpdateDialog from a harness run.
+mw.MainWindow._check_for_updates = lambda self, silent=True: None
 from iptv_player.ui import theme  # noqa: E402
 from iptv_player.xtream.models import Category, Episode, Movie, Programme, Series, Stream  # noqa: E402
 
@@ -306,7 +309,15 @@ if _n_corrupt:
                 break
 
 
+FRAME_PENDING = [False]  # a simulated video frame is requested but not painted yet
+
+
 class FakeMpvWidget(QWidget):
+    # Like QOpenGLWidget: emitted once a frame has been composed (here: right
+    # after the fake frame's paint), which is when _FrameSync runs overlay repaints.
+    from PySide6.QtCore import Signal as _Signal
+    frameSwapped = _Signal()
+
     def __init__(self, options, parent=None):
         super().__init__(parent)
         m = MagicMock()
@@ -326,6 +337,14 @@ class FakeMpvWidget(QWidget):
 
     def shutdown(self):
         pass
+
+    def frame_pending(self) -> bool:  # like MpvGlWidget.frame_pending
+        return FRAME_PENDING[0]
+
+    def paintEvent(self, event):  # noqa: N802
+        from PySide6.QtCore import QTimer as _QTimer
+        FRAME_PENDING[0] = False
+        _QTimer.singleShot(0, self.frameSwapped.emit)  # "after composition"
 
 
 mw.MpvGlWidget = FakeMpvWidget
@@ -691,6 +710,22 @@ from PySide6.QtCore import QEvent, QObject, QTimer  # noqa: E402
 
 PAINTS: Counter = Counter()
 SYNCS = [0]
+# Deferred overlay repaints (_FrameSync batches) issued while a video frame is
+# pending, so both land in one window repaint. On the real GPU each such
+# repaint makes Qt repaint the whole video area in raster (every overlay), so
+# _FrameSync must run them between frames, never inside one.
+# Target: 0. (Paint counts can't show this offscreen: the fake video is plain
+# raster and repaints the overlays above it on every frame anyway.)
+# Window syncs above 50/s under the simulated 50 fps video are overlay
+# repaints of their own — intended (~66/s: 50 frames + ~16 LIVE-dot ticks);
+# never "fix" that by folding them into the frames.
+MERGED = [0]
+COUNT_MERGED = [False]
+
+
+def _frame_tick() -> None:
+    FRAME_PENDING[0] = True
+    vc.video.update()
 
 
 class _PaintCounter(QObject):
@@ -708,6 +743,16 @@ w._play_stream(LIVE[7])
 w.controller.playback_started.emit()
 w.controller.watchdog.stop()  # the fake mpv never advances: no "Reconnecting…"
 vc = w.video_container
+_orig_run = vc._frame_sync._run
+
+
+def _counted_run() -> None:
+    if COUNT_MERGED[0] and FRAME_PENDING[0]:
+        MERGED[0] += 1
+    _orig_run()
+
+
+vc._frame_sync._run = _counted_run
 vc.reconnect.hide_overlay()
 vc.clear_status()
 keep = QTimer()
@@ -730,20 +775,24 @@ for k, v in PAINTS.most_common(12):
 frames = QTimer()
 frames.setTimerType(Qt.TimerType.PreciseTimer)
 frames.setInterval(20)
-frames.timeout.connect(vc.video.update)
+frames.timeout.connect(_frame_tick)
 SYNCS[0] = 0
 frames.start()
 keep.start()
 pump(300)
+MERGED[0] = 0
+COUNT_MERGED[0] = True
 app.installEventFilter(_pc)
 t_osd = time.perf_counter()
 n0, s0 = 0, SYNCS[0]
 pump(3000)
 el = time.perf_counter() - t_osd
 app.removeEventFilter(_pc)
+COUNT_MERGED[0] = False
 frames.stop()
 keep.stop()
 RESULTS["osd_video50_window_syncs_per_s"] = round((SYNCS[0] - s0) / el, 1)
+RESULTS["osd_video50_overlay_repaints_inside_frames_per_s"] = round(MERGED[0] / el, 1)
 RESULTS["osd_visible"] = int(vc.osd.isVisible() and vc.now_playing.isVisible())
 if SHOTS:
     grab_cost(vc, "player_osd", n=1)

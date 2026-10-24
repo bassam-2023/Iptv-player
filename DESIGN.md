@@ -114,7 +114,7 @@ Single-column pages (Settings, Search) cap their content at `theme.PAGE_MEASURE`
   paints its own alpha (cosine ease 1→.35→1 over 1.6s) at ~20 fps, repainting
   only its own pixels; its timer runs only while it is visible. Over the
   video pass `schedule=` (the player's `_FrameSync.call_soon`) so each repaint
-  waits for the next video frame instead of costing a composition of its own.
+  runs just after a video frame — never inside one (see below).
 - `theme.add_glow(widget, color, blur=10, alpha=200)` → symmetric colored halo
   (`QGraphicsDropShadowEffect`, no offset) — e.g. the violet ring around a
   checked `AccentSwatch` in Settings > Appearance.
@@ -421,13 +421,20 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   **Say it once:** the OSD leaves out the channel name while the card shows
   it and the WxH readout while the `#VideoBadge` tier shows
   (`OsdBar.set_shown_elsewhere`, judged for the OSD-up state).
-  **Overlay repaints ride the video frames:** `VideoContainer._frame_sync`
-  (`_FrameSync.call_soon(fn)`) runs a repaint the moment the window starts
-  its next repaint — the video's own frame — so it is composed with that
-  frame instead of adding a composition (fallback after 40 ms when the video
-  is paused). The now-playing LIVE dot and the 1 s stats readouts use it;
-  the stats timer runs only while the OSD is up. Anything new that animates
-  over the video should do the same.
+  **Overlay repaints run just after a video frame, never inside one:** the
+  video is a render-to-texture QOpenGLWidget, and a raster update that lands
+  in the same window repaint as a video frame makes Qt repaint the video's
+  whole area in raster — every overlay on it — instead of the dirty pixels
+  (measured on the GPU: a full-area repaint per LIVE-dot tick, GUI lag p99
+  10.6 ms vs 1.6 ms). `VideoContainer._frame_sync`
+  (`_FrameSync.call_soon(fn)`) therefore runs a repaint on the next
+  `frameSwapped` (emitted after every window composition) unless
+  `MpvGlWidget.frame_pending()` says a video frame is already on its way —
+  then it waits for the next swap, so the repaint gets a small window repaint
+  of its own between frames (fallback after 40 ms with no swaps, e.g. paused
+  video). The now-playing LIVE dot and the 1 s stats readouts use it; the
+  stats timer runs only while the OSD is up. Anything new that animates over
+  the video should do the same.
 - **LIVE indicators — three families, don't conflate them** (found by
   diffing exact design rgba values, not just the general look):
   - `#LivePill` (hero eyebrow only) — **pulsing**, translucent red tint

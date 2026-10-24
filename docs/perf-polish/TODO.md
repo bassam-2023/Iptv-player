@@ -3,15 +3,17 @@
 Last updated 2026-10-24. Everything is **committed** on branch `ui-video-design`:
 
 - `74ba5bc`: first pass (its notes are in the other files in this folder).
-- `6477ad6`, `08c31a4`, `7eb5130`, `89f4466` + the commit with this file: second pass. That covers the
-  main window and image pipeline, the player overlays, the leftovers, V12 logos and these docs.
+- `6477ad6`, `08c31a4`, `7eb5130`, `89f4466`, `25c3fff`: second pass. That covers the main window and
+  image pipeline, the player overlays, the leftovers, V12 logos and these docs.
+- The commit with this update (2026-10-24, on the Windows PC): GPU verification of the second pass, and a
+  fix for the overlay repaint problem it found (see "Real GPU"). `gpu_bench.py` now runs hidden and muted.
 
 The whole tree compiles. The offscreen harness reports **0 slot exceptions** and only the known harmless
 offscreen warning "This plugin does not support propagateSizeHints()". The PiP and fullscreen steps
 added to the harness raise it 3 times instead of once.
 
-**What is left needs the Windows PC** (GPU, libmpv, the real profile); see "Remaining work". All the
-offscreen and cloud-checkable items are done.
+**What is left** is the hands-on checklist that needs the app visible and real mouse input, plus one
+real-provider startup test; see "Remaining work".
 
 | File | What |
 |---|---|
@@ -25,22 +27,43 @@ offscreen and cloud-checkable items are done.
 
 ## Results
 
-### Real GPU (first pass)
+### Real GPU
 
-RTX 4070 SUPER, local 4K HEVC Main10 PQ 50 fps test stream, `tools/perf/gpu_bench.py`:
+RTX 4070 SUPER, local 4K HEVC Main10 PQ 50 fps test stream, `tools/perf/gpu_bench.py` (hidden + muted
+since 2026-10-24; numbers match a visible run):
 
-| Metric during 4K playback | Before | After pass 1 |
-|---|---|---|
-| GUI thread blocked inside mpv `render()` | 840 ms of every second | 31 ms/s |
-| GUI event-loop slots/s (4 ms probe, max 250) | 57 | ~210–250 |
-| Window compositions/s with the OSD visible (video = 50) | 113 | 71 (pass 2 targets ~50; **not yet measured on the GPU**) |
-| LIVE-dot repaints over the video | 62/s, repainting the whole ancestor chain | 16/s, small rect only (pass 2: folded into video frames) |
-| Dropped / delayed / mistimed frames | 0 / 0 / 0 | 0 / 0 / 0 |
+| Metric during 4K playback | Before | After pass 1 | After pass 2 + overlay fix (2026-10-24) |
+|---|---|---|---|
+| GUI thread blocked inside mpv `render()` | 840 ms of every second | 31 ms/s | 27–30 ms/s |
+| GUI event-loop slots/s (4 ms probe, max 250) | 57 | ~210–250 | ~230–250 |
+| Window compositions/s with the OSD visible (video = 50) | 113 | 71 | 73–75 (≈ 50 frames + ~16 small LIVE-dot repaints + a few other small overlay repaints) |
+| Full video-area raster repaints with the OSD up (`osd_full_area_repaints_per_s`) | — | ~3/s | **0** (pass 2 as pushed: ~16/s, see below) |
+| OSD bar / badges / edge grips repainting with the OSD up | — | ~3/s each | not at all |
+| GUI lag p99 with the OSD up | 17 ms | — | usually 1.6–3 ms; noisy (single runs read up to ~13 ms, bimodal on vsync-blocked compositions), so lead with the full-area metric |
+| Dropped / delayed / mistimed frames | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+**What the GPU run found in pass 2 (fixed 2026-10-24):** `_FrameSync` ran overlay repaints inside the
+video frame's own window repaint. With a render-to-texture `QOpenGLWidget`, Qt then repaints the whole
+video area in raster: every overlay on it, on every LIVE-dot tick. It saved no compositions on the
+real GPU (76–77/s). Bisected to `08c31a4`. `_FrameSync` now runs those repaints on the video widget's
+`frameSwapped`, i.e. right after a frame, so they get a small repaint of their own: 0 full-area
+repaints, GUI lag p99 10.6 → 1.6 ms (variants measured: inside frame 64 full repaints in 4 s, own
+timer 10, after `frameSwapped` 0). The ~3/s repaints of OSD buttons, badges and grips seen after pass 1
+were the same effect, hit by chance; they are gone too. At 150 % scaling (`QT_SCALE_FACTOR=1.5`):
+0 full-area repaints, 0 drops, overlays crisp.
+
+Review follow-ups (same day): `frameSwapped` fires after *every* composition, so `_FrameSync` also
+skips a swap while `MpvGlWidget.frame_pending()` says a video frame is already on its way (matters
+most on 60 Hz displays, where a swap blocks longer; all GPU numbers here are from the 360 Hz monitor).
+Flushing the overlay repaint synchronously to close the last few-ms race was measured and rejected:
+median GUI-lag p99 12.5 vs 2.0 ms over 3+3 runs. With the channel list scrolling while the OSD is up,
+Qt itself repaints the video area ~15/s (list repaints coinciding with frames, even with the LIVE dot
+stopped: 20/s); 0 dropped frames there.
 
 ### Offscreen (first pass)
 
 `tools/perf/perf_harness.py`; 15k live channels, 6k movies, 2.5k series. "Before" is
-`baseline_before.json`; "after" is `current_offscreen.json`. Both are from the Windows PC.
+`baseline_before.json`; "after" is `offscreen_pass1.json`. Both are from the Windows PC.
 
 | Path | Before | After pass 1 |
 |---|---|---|
@@ -63,7 +86,7 @@ noise of each other.
 | Live TV "All channels" (15k) | 41.5 ms | 19.8 ms (`clean_name` 7× faster: 19.4 → 2.7 ms per 15k names, identical output) |
 | Live filter applied / cleared (12k rows) | 16 / 20 ms | 9 / 9 ms (microbenchmark; harness `live_filter_apply_ms` 25.0 → 20.8) |
 | TV Guide paint | 20.2 ms | 17.2 ms (mid-slot microbenchmark 15.3 → 11.6 ms) |
-| Window syncs/s, OSD up, simulated 50 fps video | 70.2 (GPU measured 70.8 compositions/s) | **50.0**: overlay repaints ride the frames |
+| Window syncs/s, OSD up, simulated 50 fps video | 70.2 (GPU measured 70.8 compositions/s) | 50.0: overlay repaints folded into the frames. **Superseded:** on the GPU that folding caused full-area repaints (see above); with the fix the harness reads ~66 syncs/s and `osd_video50_overlay_repaints_inside_frames_per_s` = 0 (was 15.6) |
 | Overlay repaints/s with the OSD up and no video (paused) | 226 paints, 20.3 syncs | 202 paints, 18.3 syncs (the LIVE dot's 40 ms fallback path) |
 | OSD repeats the channel name beside the card | yes | no (also no WxH beside the 4K badge) |
 | Image art latency, cold → warm disk cache | Live 51 ms, Movies 32 ms, detail 28 ms (median) | warm run: 2 ms, 6 ms, 3 ms; 307 images served from disk |
@@ -120,9 +143,10 @@ noise of each other.
 ### 2. Player overlays (`video_container.py`)
 
 - **O1.**
-  - `_FrameSync` runs deferred overlay repaints at the start of the window's next repaint, which is the
-    next video frame. They are painted in that composition; when there are no frames, they run after
-    40 ms on their own.
+  - `_FrameSync` runs deferred overlay repaints right after the video widget's next `frameSwapped`
+    (corrected 2026-10-24: the first version ran them inside the frame's repaint, which on the real GPU
+    repaints every overlay — see "Real GPU" above). When there are no frames, they run after 40 ms on
+    their own.
   - It is used by the now-playing LIVE dot (`theme.LiveDot(schedule=…)`) and the 1 s stats readouts.
   - The stats timer now runs only while the OSD is up, and refreshes the moment it shows.
   - `gl_widget.py` is untouched.
@@ -180,40 +204,37 @@ These change the meaning of some older metrics:
 
 ## REMAINING WORK
 
-### A. Must be checked on the Windows PC (can't be done in a cloud session)
+### A. Windows PC checks — status 2026-10-24
 
-- [ ] **`tools/perf/gpu_bench.py` after the overlay pass.** It needs Windows, the NVIDIA GPU,
-      `libmpv-2.dll` in the repo root and the test media (see `tools/perf/README.md`).
-  - Expected: `osd_swaps_per_s` ≈ 50, down from 70.8, with 0 dropped / delayed / mistimed frames.
-  - In `gpu_current.json`, a few widgets also repainted ~2.8×/s with the OSD up: a `QPushButton` (11.2/s
-    over four OSD buttons), `#VideoBadge` 8.4/s and `_WindowGrip` 8.4/s. The offscreen harness doesn't
-    reproduce them; it shows only the LiveDot chain and a 1/s badge. Check `osd_paint_events_per_s`. If
-    they persist, find what triggers them: mouse hover over the bar or Windows-style animations are
-    the suspects.
-  - Save the result as `gpu_current.json`.
-- [ ] **The real app with the real profile.** Mind the account's ONE-connection limit: close every
-      other player first. Check:
+All runs on the PC were hidden (opacity-0, click-through window, no taskbar button) and muted.
+
+- [x] **`tools/perf/gpu_bench.py` after the overlay pass.** Done; it found and fixed the full-area repaint
+      problem described under "Real GPU". The result is in `tools/perf/gpu_current.json`: 0 full-area
+      repaints, 0 drops, ~73 compositions/s with the OSD up. The ~3/s repaints of OSD buttons, badges
+      and grips are gone.
+- [x] Verified on the PC without showing the app (real Windows platform; GPU where noted):
+  - LIVE dot over playing video: ~16 small repaints/s, no full-area repaints (GPU); paused: the 40 ms
+    fallback keeps it pulsing (~14/s offscreen with no frames)
+  - OSD drops the channel name while the card shows it, and the WxH while the 4K badge shows; VOD card
+    = poster slot + "Movie · 1993 · 1h 30m" (screenshots, and GPU at 150 %)
+  - 150 % scaling (`QT_SCALE_FACTOR=1.5`, GPU): overlays crisp, 0 full-area repaints, 0 drops
+  - Guide: the now-line shows only between rows; real logos with the dark-logo plate (screenshot)
+  - Search: real logos, dark-logo plate, LIVE chip beside the name (screenshot)
+  - Disk image cache on Windows: second run 457 of 479 images from disk, median art wait Live 51 → 6 ms,
+    Movies 96 → 10 ms, movie detail 351 → 9 ms, Series 181 → 9 ms; GUI-thread disk I/O 0; nothing
+    written to the real profile
+  - Offscreen harness on Windows: 0 slot exceptions, Live "All channels" 15k 35 → 15 ms
+- [ ] **Needs you, with the app visible** (cannot be checked without showing the window or using real
+      mouse input):
   - mouse wheel over Home shelves scrolls the page; tilt-wheel and Shift+wheel glide the shelf
   - tooltips are rounded and translucent with no black corners
-  - shadows under the OSD and now-playing card look right over real video, with no flicker on
-    fullscreen ↔ PiP
-  - shadows at 150 % Windows scaling (the blur scales with DPR)
+  - no flicker when switching fullscreen ↔ PiP during playback (the PiP/fullscreen transitions recreate
+    the native window; they were not run on the GPU to avoid any chance of the window flashing up)
+  - shadows under the OSD / now-playing card over real (bright) video
   - page cross-fades feel right and never happen over video
-  - dark channel logos get the light plate: Home tiles, Live list, Search, Guide, now-playing card
   - every existing title's generated poster art changed once (new palette variety). This is expected.
-  - **new:** the LIVE dot still pulses smoothly over playing video (it now repaints with the frames)
-    and while paused (40 ms fallback)
-  - **new:** the OSD shows no channel name while the now-playing card is up, and no WxH beside the 4K
-    badge; on a narrow window, where the card hides, the name comes back
-  - **new:** VOD card: poster slot + "Movie · year · runtime" / "S · E · title"
-  - **new:** Guide: the now-line shows between rows and never over titles; real logos in the channel
-    column; the wheel over the channel column glides
-  - **new:** Search rows show real logos as they scroll into view
-  - **new:** the second launch shows logos/posters noticeably sooner (disk cache in
-    `%LOCALAPPDATA%\IPTVPlayer\cache\img`, ~200 MB cap)
-  - **new:** opening a movie's detail page while the grid is still loading shows its poster and
-    backdrop first
-- [ ] Startup and first-frame time with the real provider.
+- [ ] **Startup and first-frame time with the real provider.** Uses the account's ONE connection. It can
+      be run hidden and muted, but only with your go-ahead and with every other player closed.
 
 ### B. Optional, deliberately not done (higher risk)
 
@@ -242,8 +263,12 @@ python tools/perf/image_cache_check.py                           # disk-cache ed
     `tools/perf/README.md`.
 - It must report `"slot_exceptions": 0` (exceptions escaping Qt slots, which PySide otherwise swallows)
   and `"real_profile_files_written": 0`.
-- Player overlays: `osd_video50_window_syncs_per_s` should stay ≈ 50. Anything above that is an overlay
-  composing on its own over the video.
+- Player overlays: `osd_video50_overlay_repaints_inside_frames_per_s` must be 0.
+  `osd_video50_window_syncs_per_s` is ~66 by design (50 frames + ~16 LIVE-dot repaints of their own) —
+  do not push it back to 50: that means folding overlay repaints into the frames, which on the GPU
+  repaints every overlay (`gpu_bench.py`: `osd_full_area_repaints_per_s` must be 0;
+  `osd_busy_full_area_repaints_per_s`, with the channel list scrolling, is ~15/s from Qt itself and only
+  for comparison).
 - A Linux box needs `libegl1` (and the usual Qt runtime libraries) for PySide6 offscreen.
 - Offscreen renders use the bundled fonts. Arabic and emoji show as boxes offscreen; that is not a bug.
 - Known: the harness process sometimes segfaults at exit, after writing its JSON. This happens with the
@@ -251,8 +276,13 @@ python tools/perf/image_cache_check.py                           # disk-cache ed
 
 ## Rules that bit before (keep them)
 - Never `QGraphicsEffect` on anything that updates often or overlaps the video.
-- Anything that animates or ticks over the video repaints through the player's `_FrameSync`, so it rides
-  the video frames.
+- Anything that animates or ticks over the video repaints through the player's `_FrameSync`, which runs
+  it just AFTER a video frame. Never fold an overlay repaint into a frame's repaint: with the
+  render-to-texture video widget, Qt then repaints the whole video area. `gpu_bench.py`'s
+  `osd_full_area_repaints_per_s` must stay 0, and so must the harness's
+  `osd_video50_overlay_repaints_inside_frames_per_s`.
+- Test runs on the Windows PC stay invisible and muted (`gpu_bench.py` default). Do not park the window
+  outside the desktop: Windows then stops painting it.
 - After `layout.takeAt(i)` + `setParent(None)`, `item.widget()` returns None; capture it once.
 - A slot that calls back into a public method re-emitting the same signal = silent fatal recursion. Keep
   `HomePage.show_live()` (no signal) and `_go_live()` (emits) separate.

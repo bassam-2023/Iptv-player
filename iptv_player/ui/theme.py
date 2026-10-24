@@ -449,9 +449,9 @@ class LiveDot(QWidget):
 
     ``schedule(fn)``, when given, defers each repaint: the dot hands it a
     callable that repaints, and ``schedule`` decides when to run it — over
-    the GL video, folded into the next video frame's repaint so the pulse
-    never costs a window composition of its own (video_container's
-    ``_FrameSync.call_soon``)."""
+    the GL video, just after the next video frame (video_container's
+    ``_FrameSync.call_soon``), because a repaint landing inside a frame's
+    repaint makes Qt repaint every overlay on the video."""
 
     _PERIOD_MS = 1600
     _TICK_MS = 50

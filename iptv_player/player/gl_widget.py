@@ -66,6 +66,9 @@ class MpvGlWidget(QOpenGLWidget):
         # come back to a backlog of stale frame signals. A plain bool store is
         # atomic under the GIL; worst case is one extra (harmless) repaint.
         self._update_pending = False
+        # True from the GUI-side repaint request until that frame is rendered
+        # (paintGL) — see frame_pending().
+        self._frame_due = False
 
         self.mpv = mpv.MPV(**mpv_options)
 
@@ -99,6 +102,7 @@ class MpvGlWidget(QOpenGLWidget):
         log.info("mpv render context initialized (OpenGL).")
 
     def paintGL(self) -> None:
+        self._frame_due = False
         ctx = self._render_ctx
         if ctx is None or self._shutting_down:
             return
@@ -137,6 +141,7 @@ class MpvGlWidget(QOpenGLWidget):
         self._update_pending = False
         if self._render_ctx is None or self._shutting_down:
             return
+        self._frame_due = True
         win = self.window()
         if win is not None and win.isMinimized():
             # update() won't repaint a minimized window, but mpv still expects a
@@ -150,6 +155,12 @@ class MpvGlWidget(QOpenGLWidget):
                 self.doneCurrent()
         else:
             self.update()
+
+    def frame_pending(self) -> bool:
+        """True while a new mpv frame is signalled or queued for repaint but
+        not rendered yet. Overlay repaints issued now would land in the same
+        window repaint as that frame (the player's _FrameSync waits instead)."""
+        return self._update_pending or self._frame_due
 
     # ------------------------------------------------------------------ #
     # Teardown

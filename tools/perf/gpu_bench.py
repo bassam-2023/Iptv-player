@@ -1,6 +1,12 @@
 """Real-GPU playback benchmark (Windows platform, real libmpv, NO provider).
 
 Usage:  python gpu_bench.py out.json [--secs 12] [--hwdec nvdec] [--shot file.png]
+                               [--size 1600x900] [--visible]
+
+Unless --visible is given, the window is fully transparent (opacity 0),
+click-through, never activated and without a taskbar button, so nothing shows
+on screen while it still renders normally. Audio is always muted. The app's
+startup update check is stubbed out (no network, no update dialog).
 
 Plays a local 4K HEVC HDR MPEG-TS test file through the REAL MainWindow +
 MpvGlWidget + PlayerController, served over a local HTTP server throttled to
@@ -36,6 +42,8 @@ OUT = args[0] if args and not args[0].startswith("--") else None
 SECS = float(args[args.index("--secs") + 1]) if "--secs" in args else 12.0
 HWDEC = args[args.index("--hwdec") + 1] if "--hwdec" in args else "nvdec"
 SHOT = args[args.index("--shot") + 1] if "--shot" in args else None
+VISIBLE = "--visible" in args  # default: transparent, click-through window
+SIZE = tuple(int(x) for x in args[args.index("--size") + 1].split("x")) if "--size" in args else (1600, 900)
 
 from iptv_player import main as appmain  # noqa: E402
 
@@ -54,6 +62,10 @@ _cfgmod.migrate_legacy_data = lambda: None  # never copy the old dev config (it 
 from iptv_player.player import gl_widget as glw  # noqa: E402
 from iptv_player.ui import main_window as mw  # noqa: E402
 from iptv_player.ui import theme  # noqa: E402
+
+# The 4 s startup update check would query GitHub and, if a newer release
+# existed, open a visible UpdateDialog that takes focus — never in a bench.
+mw.MainWindow._check_for_updates = lambda self, silent=True: None
 from iptv_player.xtream.models import Category, Stream  # noqa: E402
 
 ERRORS: list[str] = []
@@ -187,6 +199,7 @@ SWAPS = [0]
 cfg = load_config()
 cfg.player.hwdec = HWDEC
 cfg.player.low_latency = True
+cfg.player.mute = True  # the test stream is a 440 Hz tone — never audible
 theme.set_accent(cfg.ui.accent)
 theme.apply_theme(app)
 save_profiles([Profile(name="Bench", host="http://local.test", username="u", password="p")])
@@ -195,10 +208,30 @@ cfg.state.last_stream_id = 0
 
 client = FakeClient()
 w = mw.MainWindow(cfg, client, user_info=client.authenticate())
-w.resize(1600, 900)
-w.move(40, 40)
-w.show()
-w.raise_()
+w.resize(*SIZE)
+if VISIBLE:
+    w.move(40, 40)
+    w.show()
+    w.raise_()
+else:
+    # Hidden from the user but still a real, exposed GL window: fully
+    # transparent, click-through, kept at the bottom, never activated and
+    # without a taskbar button. (Parking it outside the desktop instead stops
+    # Windows from painting it at all — 0 frames rendered.)
+    w.setWindowFlag(Qt.WindowType.Tool, True)
+    w.setWindowFlag(Qt.WindowType.WindowTransparentForInput, True)
+    w.setWindowFlag(Qt.WindowType.WindowStaysOnBottomHint, True)
+    w.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
+    w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+    w.setWindowOpacity(0.0)
+    w.move(40, 40)
+    w.show()
+w.video_widget.mpv["mute"] = True
+# Proof the run stayed invisible: any window of ours gaining focus is recorded.
+FOCUSED: list[str] = []
+app.focusWindowChanged.connect(
+    lambda win: FOCUSED.append(win.objectName() or type(win).__name__) if win is not None else None
+)
 SWAP_T: list[float] = []
 
 
@@ -371,10 +404,29 @@ from PySide6.QtCore import QEvent, QObject  # noqa: E402
 PAINTS = Counter()
 
 
+FULL_AREA = [0]  # window repaints covering (nearly) the whole video area
+from PySide6.QtCore import QPoint, QRect  # noqa: E402
+from PySide6.QtGui import QRegion  # noqa: E402
+
+
+def _uncovered_px(region: QRegion) -> int:
+    return sum(r.width() * r.height() for r in region)
+
+
 class _PaintCounter(QObject):
     def eventFilter(self, obj, ev):  # noqa: N802
         if ev.type() == QEvent.Type.Paint:
             PAINTS[f"{type(obj).__name__}#{obj.objectName()}"] += 1
+            if obj is w:
+                # A raster update landing inside a video frame's repaint makes
+                # Qt repaint every overlay on the video: should stay at 0.
+                # Coverage, not the bounding box: two small far-apart dirty
+                # rects in one repaint are not a full-area repaint.
+                vid = w.video_widget
+                vrect = QRect(vid.mapTo(w, QPoint(0, 0)), vid.size())
+                left = _uncovered_px(QRegion(vrect).subtracted(ev.region()))
+                if left < 0.1 * vrect.width() * vrect.height():
+                    FULL_AREA[0] += 1
         return False
 
 
@@ -391,6 +443,7 @@ vc._show_osd()
 keep.start()
 pump(600)
 PAINTS.clear()
+FULL_AREA[0] = 0
 app.installEventFilter(_pc)
 _last[0] = _et.nsecsElapsed()
 probe.start()
@@ -401,6 +454,7 @@ probe.stop()
 keep.stop()
 app.removeEventFilter(_pc)
 R["osd_paint_events_per_s"] = {k: round(v / el, 1) for k, v in PAINTS.most_common(14)}
+R["osd_full_area_repaints_per_s"] = round(FULL_AREA[0] / el, 1)
 _swapstats("osd", [t for t in SWAP_T if t >= t0])
 R["osd_swaps_per_s"] = round((SWAPS[0] - s0) / el, 1)
 R["osd_paintgl_ms_per_s"] = round(sum(PAINT) / el, 1)
@@ -408,6 +462,23 @@ R["osd_visible"] = bool(getattr(vc, "osd", None) and vc.osd.isVisible())
 lagstats("osd")
 if SHOT:
     w.grab().save(SHOT.replace(".png", "_osd.png"))
+
+# OSD up while the channel list scrolls. Reads ~14-17/s whatever the overlays
+# do: list repaints coinciding with video frames make Qt repaint the video
+# area by itself. A comparison number between runs, not a gate (unlike the
+# OSD-only osd_full_area_repaints_per_s, which must be 0).
+FULL_AREA[0] = 0
+vc._show_osd()
+keep.start()
+scroller.start()
+app.installEventFilter(_pc)
+t0 = time.perf_counter()
+pump(SECS * 1000 / 4)
+el_b = time.perf_counter() - t0
+app.removeEventFilter(_pc)
+scroller.stop()
+keep.stop()
+R["osd_busy_full_area_repaints_per_s"] = round(FULL_AREA[0] / el_b, 1)
 
 R["frame_drop_count"] = m("frame-drop-count", 0) - d0
 R["decoder_frame_drop_count"] = m("decoder-frame-drop-count", 0) - dd0
@@ -420,6 +491,23 @@ R["video_sync"] = m("video-sync")
 R["vsync_jitter"] = m("vsync-jitter")
 R["container_fps"] = m("container-fps")
 R["slot_exceptions"] = len(ERRORS)
+_others = [t.objectName() or type(t).__name__ for t in app.topLevelWidgets()
+           if t.isVisible() and t is not w]
+_alpha = None
+if sys.platform == "win32" and not VISIBLE:
+    import ctypes
+    from ctypes import wintypes
+    _a, _f = ctypes.c_ubyte(), wintypes.DWORD()
+    if ctypes.windll.user32.GetLayeredWindowAttributes(
+        wintypes.HWND(int(w.winId())), None, ctypes.byref(_a), ctypes.byref(_f)
+    ):
+        _alpha = _a.value
+R["window_focus_changes"] = FOCUSED
+R["other_visible_windows"] = _others
+R["native_alpha"] = _alpha
+R["window_hidden"] = (not VISIBLE and not FOCUSED and not _others
+                      and (_alpha in (0, None) if sys.platform != "win32" else _alpha == 0))
+R["muted"] = bool(m("mute"))
 if SHOT:
     w.grab().save(SHOT)
 for e in ERRORS[:3]:

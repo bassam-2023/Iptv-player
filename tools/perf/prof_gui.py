@@ -157,6 +157,9 @@ import iptv_player.config as _cfgmod  # noqa: E402
 
 _cfgmod.migrate_legacy_data = lambda: None  # never copy the old dev config (it holds credentials) into the temp dir
 from iptv_player.ui import main_window as mw  # noqa: E402
+
+# Never query GitHub / open an UpdateDialog from a harness run.
+mw.MainWindow._check_for_updates = lambda self, silent=True: None
 from iptv_player.ui import theme  # noqa: E402
 from iptv_player.xtream.models import Category, Episode, Movie, Programme, Series, Stream  # noqa: E402
 

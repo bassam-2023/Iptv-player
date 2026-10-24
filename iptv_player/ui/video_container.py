@@ -139,51 +139,57 @@ class _ElidedLabel(QLabel):
 
 
 class _FrameSync(QObject):
-    """Folds overlay repaints into the video's own frame repaints.
+    """Runs deferred overlay repaints between video frames, never inside one.
 
-    Over the GL video every window repaint is one composition of the video
-    texture plus every overlay, so a 20 fps LIVE-dot pulse or the 1 s stats
-    readouts repainting on their own add compositions on top of the video's
-    ~50/s. ``call_soon(fn)`` instead runs ``fn`` (something that calls
-    ``update()``) the moment the window starts its next repaint — normally
-    the next video frame, at most one frame later. The window's update
-    request is still pending then, so the overlay is painted in that same
-    pass. Paused or stalled video repaints nothing: ``fn`` then runs on its
-    own after ``_MAX_WAIT_MS``. Each callable runs once per batch however
-    often it was queued. The window filter is installed only while
-    something is pending (PiP re-flags the same window object, so it stays
-    valid)."""
+    The video is a render-to-texture QOpenGLWidget. When a raster update
+    over it lands in the same window repaint as a video frame, Qt repaints
+    the video widget's whole area in raster — every overlay on it (OSD bar,
+    badges, card, shadow underlays, grips) — not just the few dirty pixels.
+    Measured on the GPU (4K stream, OSD up): folding the LIVE-dot pulse into
+    the frames' repaints cost a full-area repaint on EVERY tick and saved no
+    compositions; issued between frames, the same repaints touch only their
+    own pixels (0 full-area repaints).
+
+    So ``call_soon(fn)`` runs ``fn`` (something that calls ``update()``) on
+    the next ``frameSwapped`` — emitted after every window composition, the
+    video's or anyone else's — unless a video frame is already on its way
+    (``frame_pending()``): the repaint would join that frame's window repaint,
+    so it waits for the next swap instead. With no swaps at all (paused or
+    stalled video, nothing else repainting) ``fn`` runs after
+    ``_MAX_WAIT_MS``, which also bounds the wait. Each callable runs once per
+    batch however often it was queued.
+
+    (Measured alternative, rejected: flushing the repaint synchronously right
+    away to close the last few-ms race made GUI lag worse — median p99 12.5
+    vs 2.0 ms — because the composition then blocks on the swap in-line.
+    Full-area repaints while the user scrolls the channel list during
+    playback come from Qt itself, not from these overlays.)"""
 
     _MAX_WAIT_MS = 40
 
-    def __init__(self, owner: QWidget) -> None:
+    def __init__(self, owner: QWidget, video: QWidget) -> None:
         super().__init__(owner)
-        self._owner = owner
-        self._window: QWidget | None = None
         self._pending: dict = {}  # ordered set of callables
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(self._MAX_WAIT_MS)
         self._timer.timeout.connect(self._run)
+        self._frame_pending = getattr(video, "frame_pending", lambda: False)
+        swapped = getattr(video, "frameSwapped", None)  # QOpenGLWidget only
+        if swapped is not None:
+            swapped.connect(self._on_swapped)
 
     def call_soon(self, fn) -> None:
         self._pending[fn] = None
-        if self._window is None:
-            self._window = self._owner.window()
-            self._window.installEventFilter(self)
         if not self._timer.isActive():
             self._timer.start()
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if event.type() == QEvent.Type.UpdateRequest and obj is self._window:
+    def _on_swapped(self) -> None:
+        if self._pending and not self._frame_pending():
             self._run()
-        return False
 
     def _run(self) -> None:
         self._timer.stop()
-        if self._window is not None:
-            self._window.removeEventFilter(self)
-            self._window = None
         pending, self._pending = self._pending, {}
         for fn in pending:
             try:
@@ -1425,7 +1431,7 @@ class NowPlayingCard(QWidget):
         live_row = QHBoxLayout(self._live)
         live_row.setContentsMargins(0, 0, 0, 0)
         live_row.setSpacing(4)
-        # The pulse repaints ride the video frames (no compositions of its own).
+        # The pulse repaints just after a video frame (see _FrameSync).
         dot = theme.LiveDot(theme.LIVE, 5, schedule=frame_sync.call_soon if frame_sync else None)
         live_row.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
         live_text = QLabel("LIVE")
@@ -1638,8 +1644,9 @@ class VideoContainer(QWidget):
         self.status_panel = StatusPanel(self)
         self.reconnect = ReconnectOverlay(controller, self)
         self.toast = Toast(self)
-        # Overlay repaints that can wait a frame ride the video's own repaints.
-        self._frame_sync = _FrameSync(self)
+        # Overlay repaints that can wait a frame run just after one (see
+        # _FrameSync: inside a frame's repaint they'd repaint every overlay).
+        self._frame_sync = _FrameSync(self, self.video)
         self.now_playing = NowPlayingCard(self, self._frame_sync)
         # Small top-right utility button (reload channel / toggle HLS) — the
         # design's player screen keeps small icon buttons floating over the
@@ -1687,7 +1694,7 @@ class VideoContainer(QWidget):
         # Runs only while something is loaded, this view is on screen AND
         # the OSD (which shows every readout it feeds) is up — see
         # _sync_stats_timer.
-        # Each tick's label/bar repaints wait for the next video frame.
+        # Each tick's label/bar repaints run just after the next video frame.
         self._stats_timer = QTimer(self)
         self._stats_timer.setInterval(_STATS_INTERVAL_MS)
         self._stats_timer.timeout.connect(
