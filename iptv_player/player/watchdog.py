@@ -17,10 +17,14 @@ States:
   still growing (a live rebuffer with data actually flowing), that's not
   treated as a stall — a separate buffering counter tracks it instead, and
   only after ~30s of continuous buffering with no playback do we fall through
-  to the stall path and reconnect. Progress is forward-only: backward time-pos
-  jumps (a stream replaying old content) are counted instead, and 3 of them
-  trigger a "looping" reconnect; a 2nd loop-reconnect on the same load emits
-  ``unhealthy`` so the caller can switch source/format.
+  to the stall path and reconnect. Progress is forward-only. A backward
+  time-pos jump of up to ``REPLAY_MAX_S`` is a *replay* (the provider's
+  server re-sending video it already sent — what a broken source looks like
+  from here); a longer one is a timestamp reset (new timeline), not counted.
+  One replay of ``REPLAY_BIG_S`` or more, or ``REPLAY_COUNT`` replays within
+  ``REPLAY_WINDOW_S``, means the stream is looping: the first time this load
+  → reconnect; again on the same load → ``unhealthy`` so the caller can
+  switch format/source (a plain reconnect lands on the same loop).
 * **reconnecting** — having issued a reload, keep polling: if playback is
   progressing for ``recover_ticks`` consecutive seconds → ``recovered`` and back
   to monitoring. Otherwise, once the current attempt's window elapses, issue the
@@ -33,6 +37,7 @@ States:
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -42,6 +47,16 @@ log = logging.getLogger(__name__)
 
 class ReconnectWatchdog(QObject):
     """Monitors playback health and reloads the stream on stall/EOF."""
+
+    # Backward jumps up to this many seconds are replays; longer ones are a
+    # new timestamp base (encoder restart / PTS reset), not a loop.
+    REPLAY_MAX_S = 600.0
+    # A replay this long is unmistakable on its own (seen: 30 s and 200 s
+    # loops when a provider's source died mid-match).
+    REPLAY_BIG_S = 20.0
+    # ...otherwise this many replays within REPLAY_WINDOW_S.
+    REPLAY_COUNT = 2
+    REPLAY_WINDOW_S = 300.0
 
     # attempt number (1-based) — UI shows the "Reconnecting…" overlay
     reconnecting = Signal(int)
@@ -102,9 +117,10 @@ class ReconnectWatchdog(QObject):
         # Per-attempt cap on how many extra seconds a growing cache can hold
         # off the next reconnect attempt (reset per _issue_attempt).
         self._reconnect_buffering_extra = 0
-        # Backward time-pos jumps seen while monitoring (a stream replaying
-        # old content jumps back each time it loops).
-        self._backjump_count = 0
+        # monotonic times of replays (short backward time-pos jumps) seen
+        # while monitoring on this load — a looping stream jumps back each
+        # cycle; pruned to REPLAY_WINDOW_S.
+        self._replays: list[float] = []
         # Loop-triggered reconnects per load (reset only in start(), so a
         # loop → recover → loop cycle on the same URL still escalates).
         self._loop_reconnects = 0
@@ -120,6 +136,7 @@ class ReconnectWatchdog(QObject):
         """Enable monitoring (call once playback is the active state)."""
         self._enabled = True
         self._loop_reconnects = 0  # fresh load (possibly a new URL/format)
+        self._replays = []
         self.reset()
 
     @property
@@ -179,7 +196,6 @@ class ReconnectWatchdog(QObject):
         self._last_cache_duration = None
         self._buffering_count = 0
         self._reconnect_buffering_extra = 0
-        self._backjump_count = 0
         if was_reconnecting:
             self.recovered.emit()
         if self._enabled and not self._poll.isActive():
@@ -221,16 +237,18 @@ class ReconnectWatchdog(QObject):
             and self._last_time_pos is not None
             and time_pos > self._last_time_pos + 0.01
         )
-        jumped_back = (
-            time_pos is not None
-            and self._last_time_pos is not None
-            and time_pos < self._last_time_pos - 1.0
+        back = (
+            self._last_time_pos - time_pos
+            if time_pos is not None and self._last_time_pos is not None
+            else 0.0
         )
+        jumped_back = back > 1.0
         if jumped_back and not self._reconnecting:
             log.warning(
-                "Watchdog: time-pos jumped backwards %.1fs → %.1fs.",
+                "Watchdog: time-pos jumped backwards %.1fs → %.1fs (%s).",
                 self._last_time_pos,
                 time_pos,
+                "replay" if back <= self.REPLAY_MAX_S else "timestamp reset",
             )
         self._last_time_pos = time_pos
 
@@ -239,7 +257,8 @@ class ReconnectWatchdog(QObject):
             self._tick_reconnecting(paused, progressing, idle, eof, paused_for_cache, cache_growing)
         else:
             self._tick_monitoring(
-                paused, progressing, idle, eof, paused_for_cache, cache_growing, jumped_back
+                paused, progressing, idle, eof, paused_for_cache, cache_growing,
+                back if jumped_back else 0.0,
             )
 
     def _tick_monitoring(
@@ -250,7 +269,7 @@ class ReconnectWatchdog(QObject):
         eof: bool,
         paused_for_cache: bool,
         cache_growing: bool,
-        jumped_back: bool,
+        replay_s: float,
     ) -> None:
         if paused:
             self._stall_count = 0
@@ -262,25 +281,31 @@ class ReconnectWatchdog(QObject):
             log.warning("Watchdog: EOF reached — reconnecting.")
             self._begin_reconnect()
             return
-        if jumped_back:
-            # A looping stream plays a few seconds forward between jumps, so
-            # this counter is only cleared on (re)load / confirmed recovery —
-            # NOT on ordinary forward progress.
-            self._backjump_count += 1
-            if self._backjump_count >= 3:
-                log.warning(
-                    "Watchdog: %d backward time-jumps — stream is looping, reconnecting.",
-                    self._backjump_count,
-                )
-                self._backjump_count = 0
+        if 0.0 < replay_s <= self.REPLAY_MAX_S:
+            # A looping stream plays forward between jumps, so replays are
+            # remembered for REPLAY_WINDOW_S — ordinary progress doesn't
+            # clear them, and neither does a reconnect (a reload that lands
+            # on the same loop must escalate, not start counting over).
+            now = time.monotonic()
+            self._replays = [t for t in self._replays if now - t < self.REPLAY_WINDOW_S]
+            self._replays.append(now)
+            if replay_s >= self.REPLAY_BIG_S or len(self._replays) >= self.REPLAY_COUNT:
+                self._replays = []
                 self._loop_reconnects += 1
                 if self._loop_reconnects >= 2:
                     log.warning(
-                        "Watchdog: stream looped %d times this load — flagging unhealthy.",
+                        "Watchdog: stream still replaying old video after a reconnect "
+                        "(loop %d this load) — flagging unhealthy.",
                         self._loop_reconnects,
                     )
-                    # Caller may switch source/format (start()/load() resets us).
+                    # Caller switches format/source (start()/load() resets us);
+                    # reloading the same URL would land on the same loop.
                     self.unhealthy.emit()
+                    return
+                log.warning(
+                    "Watchdog: stream is replaying old video (%.1fs back) — reconnecting.",
+                    replay_s,
+                )
                 self._begin_reconnect()
             return
         if progressing and not idle:
@@ -330,7 +355,6 @@ class ReconnectWatchdog(QObject):
                 self._stall_count = 0
                 self._progress_count = 0
                 self._buffering_count = 0
-                self._backjump_count = 0
                 self._grace = self.grace_seconds
                 self.recovered.emit()
             return

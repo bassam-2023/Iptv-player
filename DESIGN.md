@@ -166,14 +166,19 @@ Single-column pages (Settings, Search) cap their content at `theme.PAGE_MEASURE`
 
 Both modules are import-light (theme/icons only — never a page module).
 
-- `motion.install_smooth_scroll(area, orientation=Qt.Vertical, duration_ms=200,
-  step_px=None)` → `SmoothScroll`. Mouse-wheel **notches** glide (OutCubic);
-  quick notches accumulate onto the in-flight target. Touchpad `pixelDelta`,
+- `motion.install_smooth_scroll(area, orientation=Qt.Vertical, duration_ms=300,
+  step_px=None)` → `SmoothScroll`. Mouse-wheel **notches** glide on a soft
+  cubic (Hermite) ease that starts at the scroll's current speed and ends at
+  rest: from rest it starts at 1.6× the average speed (OutCubic's 3× read as
+  a jump), and quick notches accumulate onto the in-flight target while the
+  speed carries over, so a fast spin is one continuous motion. Driven by a
+  precise 8 ms timer evaluated by elapsed time. Touchpad `pixelDelta`,
   Ctrl/Alt-wheel and (vertical areas) Shift/tilt pass through to Qt; at the
   end of the range the event is *not* swallowed (Qt's default chaining to an
   outer page applies). A horizontal controller animates tilt / Shift-wheel and
   lets the plain wheel scroll the page. Idempotent; lives as a child of the
-  area. For pixel-scrolled areas (not per-item lists).
+  area. For pixel-scrolled areas (`ScrollPerPixel` item views like the Live
+  TV channel list included; not per-item lists).
 - `motion.animate_bar(bar, target, duration_ms=260)` /
   `motion.scroll_target(bar)` — eased programmatic scroll (paddles, "back to
   top"); shares the bar's animation with the wheel smoothing, and any other
@@ -356,20 +361,46 @@ Providers ship emoji-laden names (✅ ⚙ ★) and frequently-broken logo URLs. 
   make `show_live()` emit that signal too**, or the two handlers recurse into
   each other (this crashed the app once, silently, no Python traceback — it's
   a Qt signal feedback loop, not a catchable exception).
-  **Channel browser column (flat, no card/splitter):** `#ChannelBrowser`
-  (`SURFACE_DEEP` bg, no radius, 1px right `BORDER`, fixed 316px, still the
-  `self.left_panel` attribute for fullscreen/PiP `.setVisible()` toggles) sits
-  flush edge-to-edge against `video_container` in a zero-margin `QHBoxLayout`
-  — no `QSplitter`, no `#GlassPanel` card. Its header holds
-  `QPushButton#BrowserCatBtn` (current category name + `#BrowserCatCaret`
-  glyph) which opens a themed `QMenu` driving the same headless `list_cat`
-  (`QListWidget`, hidden, never laid out — just a data model +
-  `currentRow`/`_on_category_changed`) the visible list used to. Rows are a
-  custom `_ChannelRow` item widget (`QListWidget.setItemWidget`, native
-  `::item` chrome neutralized to transparent for this one list) — 38px
-  logo/initials block + `#ChannelRowName` + a lazily-filled
-  `#ChannelRowProgram` now-playing line, selection painted via
-  `theme.draw_active_rail()` in its own `paintEvent` (mirrors `_NavButton`).
+  **Two screens in `#LivePage` (a `QStackedWidget`, `ui/live_browser.py`):**
+  1. **Categories** (`#LiveCategories`, `CategoryGrid`, the landing page; Esc
+     or "← Categories" returns here): `#LiveCatTitle` "Live TV" +
+     `#LiveCatMeta`, `#LiveCatSearch` (filters the tiles; Enter opens the first
+     match, or the "Search channels for …" tile when none is left — All
+     channels filtered by the text), three pinned tiles (Favorites / Recently
+     watched / All channels), then every provider category as a delegate-
+     painted tile in `#CategoryTiles` (icon-mode list, cells ≥ 250px stretched
+     to fill the row) — **in the provider's order and under the provider's own
+     name** (`provider_name`: whitespace tidied, nothing renamed, regrouped or
+     sorted). Each tile: icon from `icons.category_kind`, tinted per
+     country/code prefix, the name, a mono channel count from the full channel
+     index; the playing category gets ACCENT_FILL + an equalizer + "playing".
+     It only emits `category_chosen(id)` — MainWindow drives the same headless
+     `list_cat` (rows 0 Favorites, 1 Recently watched, 2 All, 3+ categories;
+     `_FAV_CAT` / `_RECENT_CAT` are pseudo ids) through
+     `currentRow`/`_on_category_changed` as ever. The sidebar's Live TV opens
+     the split view while a channel plays, else this page.
+  2. **Split view** (`self._live_split`), two equal halves:
+     - left `#ChannelBrowser` (`self.left_panel`, `SURFACE_DEEP`, 1px right
+       `BORDER`): `#LiveBackBtn` "← Categories", `QPushButton#BrowserTitle`
+       (the provider's category name; click = back) over `#BrowserMeta`
+       ("24 channels", mono counts), `#Filter` on the right, then the list
+       painted by `_ChannelDelegate`: 72px rows, 44px logo tile, name with the
+       quality suffix moved into a 4K-gold / HD-green chip, the programme on
+       air, a progress bar (wider on wide rows) + next show (`_ROLE_EPG`);
+       number + small favorite star on the right, a round star button on
+       hover (click toggles favorite, never tunes in), the equalizer on the
+       playing row.
+     - right `#WatchColumn` (`WatchColumn`): `video_container` on top at 16:9
+       (capped so `WatchInfo` keeps ≥ 300px), `#WatchInfo` under it — logo
+       tile, `#WatchName`, "Channel N · category", fullscreen + favorite
+       `#WatchIconBtn`s, and `#WatchCard`: ON NOW (`LIVE` red label, times,
+       progress, time left, description) and UP NEXT (up to 3). Fed by the
+       now-playing EPG fetch (`_on_now_playing_epg`, short EPG with
+       descriptions); it re-reads the clock every 30 s.
+  Fullscreen, PiP and movies are "immersive" (`_sync_live_chrome`): no
+  channel pane, no `WatchInfo`, the video fills the page. The app sidebar
+  folds to icons while Live TV shows and unfolds on the way out (unless the
+  user toggled it there).
   Now-playing text is fetched only for on-screen rows (`_load_visible_epg`,
   keyed by stream id, cached + in-flight-deduped) via the standard
   `run_async` background-worker pattern — `get_short_epg` is read-only

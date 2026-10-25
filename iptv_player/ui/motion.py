@@ -22,7 +22,7 @@ value change they did not make (a handle drag, the keyboard, ``ensureVisible``,
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QObject, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QScrollBar, QStackedWidget, QWidget
 
@@ -40,11 +40,25 @@ def _child(parent: QObject, name: str):
 #  Scroll-bar animation (shared by wheel smoothing + programmatic scrolls)
 # --------------------------------------------------------------------------- #
 class _BarAnimator(QObject):
-    """One eased (OutCubic) animation per QScrollBar. Retargets on every
-    call; stops as soon as something else moves the bar or the user grabs
-    the handle; keeps its target inside the bar's range when it changes."""
+    """One glide per QScrollBar: a cubic (Hermite) ease from where the bar is
+    to the target that starts at the bar's CURRENT speed and ends at rest.
+
+    A new target while gliding (the next wheel notch, a second paddle click)
+    starts a new segment from the current position and speed, so a fast
+    wheel spin is one continuous motion instead of a restart per notch. A
+    glide from rest starts at ``_START_SPEED`` x the segment's average speed:
+    gentle, unlike OutCubic's 3x, which covers most of the distance in the
+    first frames and reads as a jump. Speed is capped at 3x the average (a
+    Hermite ease ending at rest never overshoots below that). Driven by a
+    precise ``_TICK_MS`` timer evaluating the curve by elapsed time, so a slow
+    frame never slows the scroll down. Stops as soon as something else moves
+    the bar or the user grabs the handle; keeps its target inside the bar's
+    range when it changes."""
 
     NAME = "motion_bar_animator"
+    _TICK_MS = 8
+    _START_SPEED = 1.6
+    _MAX_SPEED = 3.0
 
     def __init__(self, bar: QScrollBar) -> None:
         super().__init__(bar)
@@ -52,10 +66,14 @@ class _BarAnimator(QObject):
         self._bar = bar
         self._target: int | None = None
         self._own = False
-        self._anim = QVariantAnimation(self)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(self._step)
-        self._anim.finished.connect(self._done)
+        # current segment: from p0 to p1 over dur ms, leaving p0 at v0 px/ms
+        self._p0 = self._p1 = self._v0 = 0.0
+        self._dur = 1.0
+        self._clock = QElapsedTimer()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(self._TICK_MS)
+        self._timer.timeout.connect(self._tick)
         bar.valueChanged.connect(self._on_value)
         bar.sliderPressed.connect(self.stop)
         bar.rangeChanged.connect(self._on_range)
@@ -72,24 +90,48 @@ class _BarAnimator(QObject):
         """Where the bar is heading (its value when idle)."""
         return self._target if self._target is not None else self._bar.value()
 
+    def _state(self, t_ms: float) -> tuple[float, float]:
+        """(position, speed in px/ms) on the current segment at ``t_ms``."""
+        d = self._dur
+        s = min(1.0, max(0.0, t_ms / d))
+        s2, s3 = s * s, s * s * s
+        p0, p1, m = self._p0, self._p1, self._v0 * d
+        pos = (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m + (3 * s2 - 2 * s3) * p1
+        vel = ((6 * s2 - 6 * s) * p0 + (3 * s2 - 4 * s + 1) * m + (6 * s - 6 * s2) * p1) / d
+        return pos, vel
+
     def scroll_to(self, target: float, duration_ms: int) -> None:
         bar = self._bar
         target = max(bar.minimum(), min(bar.maximum(), int(round(target))))
-        start = bar.value()
-        if target == start or duration_ms <= 0:
+        if duration_ms <= 0:
             self.stop()
             self._set(target)
             return
+        if self._target is not None:
+            pos, vel = self._state(self._clock.elapsed())
+        else:
+            pos, vel = float(bar.value()), 0.0
+        dist = target - pos
+        if abs(dist) < 0.5:
+            self.stop()
+            self._set(target)
+            return
+        avg = dist / duration_ms
+        if vel * dist > 0:
+            # already moving this way: carry the speed on (the curve then
+            # speeds up smoothly if the new target needs it — no kick)
+            ratio = min(self._MAX_SPEED, vel / avg)
+        else:
+            ratio = self._START_SPEED  # from rest / reversing: a gentle start
+        self._p0, self._p1, self._dur, self._v0 = pos, float(target), float(duration_ms), ratio * avg
         self._target = target
-        self._anim.stop()
-        self._anim.setDuration(int(duration_ms))
-        self._anim.setStartValue(float(start))
-        self._anim.setEndValue(float(target))
-        self._anim.start()
+        self._clock.restart()
+        if not self._timer.isActive():
+            self._timer.start()
 
     def stop(self) -> None:
         self._target = None
-        self._anim.stop()
+        self._timer.stop()
 
     def _set(self, value: int) -> None:
         if value == self._bar.value():
@@ -100,14 +142,17 @@ class _BarAnimator(QObject):
         finally:
             self._own = False
 
-    def _step(self, value) -> None:
-        if self._target is not None:
-            self._set(int(round(value)))
-
-    def _done(self) -> None:
-        if self._target is not None:
-            self._set(self._target)
-        self._target = None
+    def _tick(self) -> None:
+        if self._target is None:
+            self._timer.stop()
+            return
+        t = self._clock.elapsed()
+        if t >= self._dur:
+            target = self._target
+            self.stop()
+            self._set(target)
+            return
+        self._set(int(round(self._state(t)[0])))
 
     def _on_value(self, _value: int) -> None:
         if not self._own and self._target is not None:
@@ -115,13 +160,13 @@ class _BarAnimator(QObject):
 
     def _on_range(self, lo: int, hi: int) -> None:
         if self._target is not None and not lo <= self._target <= hi:
-            self._target = max(lo, min(hi, self._target))
-            self._anim.setEndValue(float(self._target))
+            left = self._dur - self._clock.elapsed()
+            self.scroll_to(max(lo, min(hi, self._target)), max(60, int(left)))
 
 
 def animate_bar(bar: QScrollBar, target: int, duration_ms: int = 260) -> None:
     """Scroll ``bar`` to ``target`` (clamped to its range) with an eased
-    OutCubic glide — e.g. a carousel paddle click. A second call while
+    glide (see _BarAnimator) — e.g. a carousel paddle click. A second call while
     gliding retargets smoothly; any other move of the bar (drag, keyboard,
     ``setValue``) cancels the glide. ``duration_ms <= 0`` jumps."""
     _BarAnimator.of(bar).scroll_to(target, duration_ms)
@@ -222,10 +267,11 @@ class SmoothScroll(QObject):
 def install_smooth_scroll(
     area: QAbstractScrollArea,
     orientation: Qt.Orientation = Qt.Orientation.Vertical,
-    duration_ms: int = 200,
+    duration_ms: int = 300,
     step_px: int | None = None,
 ) -> SmoothScroll:
-    """Make mouse-wheel notches over ``area`` glide (OutCubic, ``duration_ms``)
+    """Make mouse-wheel notches over ``area`` glide (a soft ease over
+    ``duration_ms``, speed carried across notches — see _BarAnimator)
     instead of jumping. ``step_px`` is the distance per 120-unit notch
     (default: Qt's ``wheelScrollLines() * singleStep()``, i.e. the same
     distance the stepped wheel moved). Idempotent: a second call on the same

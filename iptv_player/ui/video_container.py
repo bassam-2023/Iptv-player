@@ -1030,6 +1030,8 @@ class ReconnectOverlay(QWidget):
         self._retry.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._retry.clicked.connect(self._on_retry)
         self._retry.hide()
+        self._on_action = None  # show_failed's custom action (None = Retry)
+        self._action_icon = "refresh"
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -1054,13 +1056,19 @@ class ReconnectOverlay(QWidget):
         self._set("reconnecting", "Reconnecting…", detail, None)
 
     def show_failed(self, title: str = "Channel unavailable", detail: str | None = None,
-                    action: str = "Retry") -> None:
+                    action: str = "Retry", on_action=None, action_icon: str = "refresh") -> None:
+        """The failure panel. ``on_action`` replaces the default Retry
+        (e.g. "Switch to <backup feed>"); ``action_icon`` is its nav icon."""
         if detail is None:
             detail = (self._controller.last_error
                       or "The channel isn't responding. It may be offline right now.")
+        self._on_action = on_action
+        self._action_icon = action_icon
         self._set("failed", title, detail, action, icon="info")
 
     def show_finished(self, name: str) -> None:
+        self._on_action = None
+        self._action_icon = "refresh"
         self._set("finished", "Finished", clean_name(name) if name else "", "Play again",
                   icon="check_circle")
 
@@ -1076,7 +1084,7 @@ class ReconnectOverlay(QWidget):
             self._icon.setPixmap(nav_icon(icon, theme.TEXT, 22).pixmap(22, 22))
         if action:
             self._retry.setText(action)
-            self._retry.setIcon(nav_icon("refresh", theme.WHITE, 16))
+            self._retry.setIcon(nav_icon(self._action_icon, theme.WHITE, 16))
             self._retry.setIconSize(QSize(16, 16))
         self._retry.setVisible(bool(action))
         self._btn_gap.changeSize(0, 18 if action else 0,
@@ -1091,8 +1099,12 @@ class ReconnectOverlay(QWidget):
         self.hide()
 
     def _on_retry(self) -> None:
+        action = self._on_action
         self.hide_overlay()
-        self._controller.retry()
+        if action is not None:
+            action()
+        else:
+            self._controller.retry()
 
     def _show(self) -> None:
         self._fit()

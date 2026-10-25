@@ -608,12 +608,63 @@ QListWidget::item:selected {{
     background: {SURFACE_DEEP}; border: none; border-right: 1px solid {BORDER};
     border-radius: 0;
 }}
-QPushButton#BrowserCatBtn {{
+/* Channel pane title = the category as the provider names it (click: back) */
+QPushButton#BrowserTitle {{
     color: {TEXT_HI}; background: transparent; border: 1px solid transparent; text-align: left;
-    font-size: 17px; font-weight: 700; padding: 3px 1px; min-width: 0; border-radius: 8px;
+    font-size: 20px; font-weight: 800; padding: 0 1px; min-width: 0; border-radius: 8px;
 }}
-QPushButton#BrowserCatBtn:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; }}
-#BrowserCatCaret {{ color: {TEXT_DIM}; background: transparent; }}
+QPushButton#BrowserTitle:hover {{ color: {ACCENT_HI}; }}
+#BrowserMeta {{ color: {TEXT_FAINT}; background: transparent; padding-left: 2px; }}
+QPushButton#LiveBackBtn {{
+    background: {SURFACE}; color: {TEXT_HI}; border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 8px 14px 8px 10px; font-size: 13px; font-weight: 600; min-width: 0;
+}}
+QPushButton#LiveBackBtn:hover {{ background: {CARD}; border-color: {BORDER_STRONG}; }}
+QPushButton#LiveBackBtn:pressed {{ background: {BORDER_STRONG}; }}
+/* Live TV landing page: the category grid (live_browser.CategoryGrid) */
+#LivePage, #LiveCategories {{ background: {APP_BG}; }}
+#LiveCatTitle {{ color: {TEXT_HI}; background: transparent; font-size: 30px; font-weight: 800; }}
+#LiveCatMeta {{ color: {TEXT_FAINT}; background: transparent; font-size: 13px; }}
+#LiveCatSection {{
+    color: {TEXT_FAINT}; background: transparent; font-size: 11px; font-weight: 700; letter-spacing: 1.4px;
+}}
+#LiveCatHint {{ color: {TEXT_FAINT}; background: transparent; font-size: 12px; }}
+#LiveCatEmpty {{ color: {TEXT_DIM}; background: transparent; font-size: 14px; padding-top: 40px; }}
+QLineEdit#LiveCatSearch {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 10px 12px; color: {TEXT_HI}; font-size: 14px; selection-background-color: {ACCENT};
+}}
+QLineEdit#LiveCatSearch:focus {{ border-color: {ACCENT}; background: {CARD}; }}
+QListWidget#CategoryTiles {{ background: transparent; border: none; outline: none; padding: 0; }}
+QListWidget#CategoryTiles::item, QListWidget#CategoryTiles::item:hover,
+QListWidget#CategoryTiles::item:selected {{
+    background: transparent; border: none; margin: 0; padding: 0;
+}}
+/* Split view, right half: video on top, what's on under it (WatchInfo) */
+#WatchColumn {{ background: {SURFACE}; }}
+#WatchInfo {{ background: {SURFACE}; }}
+#WatchName {{ color: {TEXT_HI}; background: transparent; font-size: 20px; font-weight: 700; }}
+#WatchSub {{ color: {TEXT_FAINT}; background: transparent; font-size: 12px; }}
+#WatchIdle {{ color: {TEXT_DIM}; background: transparent; font-size: 14px; padding: 24px; }}
+#WatchCard {{ background: {CARD}; border: 1px solid {HAIRLINE}; border-radius: 16px; }}
+#WatchLabelLive {{
+    color: {LIVE}; background: transparent; font-size: 10px; font-weight: 700; letter-spacing: 1.3px;
+}}
+#WatchLabel {{
+    color: {TEXT_FAINT}; background: transparent; font-size: 10px; font-weight: 700; letter-spacing: 1.3px;
+}}
+#WatchTimes {{ color: {TEXT_DIM}; background: transparent; font-family: "{MONO_FONT}"; font-size: 11px; }}
+#WatchShow {{ color: {TEXT_HI}; background: transparent; font-size: 16px; font-weight: 600; }}
+#WatchShow[muted="true"] {{ color: {TEXT_DIM}; font-weight: 500; }}
+#WatchDesc {{ color: {TEXT_SOFT}; background: transparent; font-size: 13px; }}
+#WatchNext {{ color: {TEXT_SOFT}; background: transparent; font-size: 13px; }}
+#WatchSep {{ background: {HAIRLINE}; }}
+QPushButton#WatchIconBtn {{
+    background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: 12px; padding: 0;
+    min-width: 42px; max-width: 42px; min-height: 42px; max-height: 42px;
+}}
+QPushButton#WatchIconBtn:hover {{ background: {RAISED}; }}
+QPushButton#WatchIconBtn:pressed {{ background: {BORDER_STRONG}; }}
 /* Filter box */
 QLineEdit#Filter {{
     background: {CARD}; border: 1px solid {BORDER};
@@ -892,11 +943,13 @@ QPushButton#NavButton {{
     font-size: 14px; font-weight: 500; min-width: 0;
 }}
 QPushButton#NavButton:hover {{ background: {WHITE_HOVER}; color: {TEXT_HI}; }}
+/* checked: the fill + rail are home_page._NavPill, one widget behind the
+   buttons that glides between entries — the button itself stays clear */
 QPushButton#NavButton:checked {{
-    background: {ACCENT_FILL}; color: {TEXT_HI}; font-weight: 700;
+    background: transparent; color: {TEXT_HI}; font-weight: 700;
     border-left: 3px solid transparent;
 }}
-QPushButton#NavButton:checked:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton#NavButton:checked:hover {{ background: {WHITE_HOVER}; }}
 QPushButton#NavButton:disabled {{ color: {TEXT_DISABLED}; }}
 /* NavButton's checked-state rail is now painted by draw_active_rail() (the
    design's floating inset bar, not a full-bleed border) — the border-left
@@ -910,9 +963,9 @@ QLabel#SoonBadge {{
 }}
 QPushButton#SidebarCollapse {{
     color: {TEXT_DIM}; background: transparent; border: 1px solid transparent;
-    font-size: 16px; min-width: 0; padding: 3px 5px;
+    border-radius: 10px; font-size: 16px; min-width: 0; padding: 0;
 }}
-QPushButton#SidebarCollapse:hover {{ color: {TEXT_HI}; }}
+QPushButton#SidebarCollapse:hover {{ color: {TEXT_HI}; background: {WHITE_HOVER}; }}
 /* Version label pinned at the very bottom of the sidebar (design: mono
    500/11px, TEXT_FAINT). */
 #SidebarVersion {{ color: {TEXT_FAINT}; background: transparent; }}
@@ -1481,7 +1534,6 @@ QListWidget#ChannelList::item:hover,
 QListWidget#ChannelList::item:selected {{
     background: transparent; border: none; margin: 0; padding: 0;
 }}
-#BrowserCount {{ color: {TEXT_FAINT}; background: transparent; padding-top: 2px; }}
 
 /* Loading / empty / no-match / error state shown in place of the list
    (a widgets.EmptyState inside this transparent holder) */
@@ -1820,12 +1872,12 @@ QPushButton#GenreChip:checked:pressed, QPushButton#SeasonTab:checked:pressed {{
     background: {ACCENT}; border-color: {ACCENT};
 }}
 /* ---- pressed: flat (borderless) buttons get a firmer neutral wash ---- */
-QPushButton#NavButton:pressed, QPushButton#BrowserCatBtn:pressed,
+QPushButton#NavButton:pressed, QPushButton#BrowserTitle:pressed,
 QPushButton#EpisodeDownloadBtn:pressed, QPushButton#SidebarCollapse:pressed,
 QPushButton#SplashSkip:pressed {{
     background: {BORDER_STRONG};
 }}
-QPushButton#NavButton:checked:pressed {{ background: {ACCENT_PRESS}; }}
+QPushButton#NavButton:checked:pressed {{ background: {WHITE_HOVER}; }}
 /* ---- pressed: primaries keep their gradient, just deeper ---- */
 QPushButton#HeroResume:pressed, QPushButton#ReconnectRetry:pressed,
 QPushButton#NetBannerRetry:pressed, QPushButton#EpgPopupWatch:pressed,
@@ -1857,13 +1909,14 @@ QPushButton#SeasonTab[focusVisible="true"]:checked {{ border-color: {WHITE}; }}
 /* flat (borderless-looking) buttons: hover wash + an accent hairline ring.
    NavButton's ring is painted by _NavButton.paintEvent (its left border is
    the rail's reserved space), so it only gets the wash here. */
-QPushButton#NavButton[focusVisible="true"], QPushButton#BrowserCatBtn[focusVisible="true"],
+QPushButton#NavButton[focusVisible="true"], QPushButton#BrowserTitle[focusVisible="true"],
+QPushButton#LiveBackBtn[focusVisible="true"], QPushButton#WatchIconBtn[focusVisible="true"],
 QPushButton#EpisodeDownloadBtn[focusVisible="true"], QPushButton#SidebarCollapse[focusVisible="true"],
 QPushButton#SplashSkip[focusVisible="true"], QPushButton#NetBannerClose[focusVisible="true"] {{
     background: {WHITE_HOVER}; color: {TEXT_HI}; border-color: {ACCENT_LINE};
 }}
 QPushButton#NavButton[focusVisible="true"] {{ border-color: transparent; }}
-QPushButton#NavButton[focusVisible="true"]:checked {{ background: {ACCENT_HOVER}; }}
+QPushButton#NavButton[focusVisible="true"]:checked {{ background: {WHITE_HOVER}; }}
 /* gradient / solid primaries: white ring on the reserved transparent border */
 QPushButton#HeroResume[focusVisible="true"], QPushButton#ReconnectRetry[focusVisible="true"],
 QPushButton#NetBannerRetry[focusVisible="true"], QPushButton#EpgPopupWatch[focusVisible="true"],

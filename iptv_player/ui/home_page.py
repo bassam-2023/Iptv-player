@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import datetime
 import re
+import time
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -33,6 +36,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -70,6 +74,7 @@ from .widgets import EmptyState, attach_row_paddles
 
 SIDEBAR_W = 232
 SIDEBAR_W_COLLAPSED = 62
+_BRAND_ROOM_W = 172  # sidebar width at which logo + wordmark + expand button fit
 _CARD_W, _CARD_H = 232, 128  # landscape carousel tile
 _TILE_RADIUS = 14
 _TILE_CHIP_BAND = 30         # tile top reserved for the LIVE / 4K chip row
@@ -1265,20 +1270,114 @@ class _NavButton(QPushButton):
             self._badge.setVisible(not collapsed)
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        # The checked fill + rail are _NavPill's (it slides between entries).
         super().paintEvent(event)
-        checked, ring = self.isChecked(), theme.focus_visible(self)
-        if checked or ring:
+        if theme.focus_visible(self):
+            # keyboard focus ring, painted here: the QSS border-left is the
+            # rail's reserved space, so a QSS ring would be lopsided
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            if checked:
-                theme.draw_active_rail(painter, self.rect())
-            if ring:
-                # keyboard focus ring, painted here: the QSS border-left is
-                # the rail's reserved space, so a QSS ring would be lopsided
-                painter.setPen(QPen(theme.qcolor(theme.ACCENT_LINE), 1))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT_LINE), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
             painter.end()
+
+
+class _NavPill(QWidget):
+    """The sidebar's active-entry background (ACCENT_FILL + the floating
+    rail), one widget behind the nav buttons that glides to whichever entry
+    is checked instead of each button painting its own.
+
+    It starts moving on mouse *press* (the page switches on release, ~0.1 s
+    later — by then the glide is mostly done) and drifts back if the press is
+    released off the button. Its clock is its own: a ~4 ms precise timer
+    that places it from the elapsed time (ease-out quart over DURATION_MS),
+    so it is smooth on high-refresh screens (Qt's animation driver ticks at
+    ~60 Hz) and a slow frame never makes it lag behind. It follows its entry
+    through layout changes (the sidebar folding) and hides while no entry is
+    checked."""
+
+    DURATION_MS = 210
+
+    def __init__(self, bar: QWidget, group: QButtonGroup) -> None:
+        super().__init__(bar)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._group = group
+        self._target: QPushButton | None = None
+        self._from = QRect()
+        self._t0 = 0.0
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(4)
+        self._timer.timeout.connect(self._tick)
+        group.buttonToggled.connect(self._on_toggled)
+        for btn in group.buttons():
+            btn.installEventFilter(self)
+            btn.pressed.connect(lambda b=btn: self.glide_to(b))
+            btn.released.connect(lambda: QTimer.singleShot(0, self._settle))
+        self.hide()
+
+    def _on_toggled(self, button, checked: bool) -> None:
+        if checked:
+            self.glide_to(button)
+        elif button is self._target and self._group.checkedButton() is None:
+            self._timer.stop()
+            self._target = None
+            self.hide()
+
+    def _settle(self) -> None:
+        """After a release: back to the checked entry if the press didn't
+        become a click (released off the button)."""
+        checked = self._group.checkedButton()
+        if checked is not None and checked is not self._target:
+            self.glide_to(checked)
+
+    def glide_to(self, button: QPushButton) -> None:
+        if button is self._target and self.isVisible():
+            return  # already there / on its way
+        prev, self._target = self._target, button
+        if prev is None or not self.isVisible() or not self.window().isVisible():
+            self._timer.stop()
+            self.setGeometry(button.geometry())
+            self.show()
+            self.lower()
+            return
+        self._from = self.geometry()
+        self._t0 = time.perf_counter()
+        self._timer.start()
+        self._tick()
+
+    def _tick(self) -> None:
+        target = self._target
+        if target is None:
+            self._timer.stop()
+            return
+        end = target.geometry()
+        t = min(1.0, (time.perf_counter() - self._t0) * 1000.0 / self.DURATION_MS)
+        k = 1.0 - (1.0 - t) ** 4
+        a = self._from
+        self.setGeometry(QRect(
+            round(a.x() + (end.x() - a.x()) * k), round(a.y() + (end.y() - a.y()) * k),
+            round(a.width() + (end.width() - a.width()) * k),
+            round(a.height() + (end.height() - a.height()) * k),
+        ))
+        if t >= 1.0:
+            self._timer.stop()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if (obj is self._target and event.type() in (QEvent.Type.Move, QEvent.Type.Resize)
+                and not self._timer.isActive()):
+            self.setGeometry(obj.geometry())  # a glide reads the target live
+        return False
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.qcolor(theme.ACCENT_FILL))
+        p.drawRoundedRect(QRectF(self.rect()), 10, 10)
+        theme.draw_active_rail(p, self.rect())
+        p.end()
 
 
 class HomePage(QWidget):
@@ -1320,6 +1419,10 @@ class HomePage(QWidget):
         # set_favorites discard the hero's and each other's pending logos).
         self._logo_gen: dict[str, int] = {}
         self._collapsed = False
+        # Live TV folds the sidebar to icons (its pages want the width)
+        # and unfolds it on the way out — unless the user
+        # toggled the sidebar themselves while on Live TV.
+        self._live_folded = False
 
         self._profiles: list = []
         self._active_name = ""
@@ -1370,6 +1473,11 @@ class HomePage(QWidget):
         bar.setObjectName("Sidebar")
         bar.setFixedWidth(SIDEBAR_W)
         self._sidebar = bar
+        self._sidebar_anim = QVariantAnimation(self)
+        self._sidebar_anim.setDuration(260)
+        self._sidebar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._sidebar_anim.valueChanged.connect(self._on_sidebar_width)
+        self._sidebar_anim.finished.connect(self._on_sidebar_anim_done)
 
         col = QVBoxLayout(bar)
         col.setContentsMargins(14, 18, 14, 18)
@@ -1404,11 +1512,33 @@ class HomePage(QWidget):
         collapse = QPushButton(nav_icon("menu"), "")
         collapse.setObjectName("SidebarCollapse")
         collapse.setIconSize(QSize(18, 18))
+        # Square, the width of the folded sidebar's column: folded, it takes
+        # the logo's place (the logo hides) right above the nav icons.
+        collapse.setFixedSize(34, 34)
         collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         collapse.setToolTip("Collapse / expand")
-        collapse.clicked.connect(self._toggle_collapsed)
-        brow.addWidget(logo)
-        brow.addLayout(lockup)
+        collapse.clicked.connect(self._on_collapse_clicked)
+        # Logo + wordmark in one box: it hides as a unit when the sidebar
+        # folds and fades back in (an opacity effect, only while fading)
+        # once an unfold has made room for it.
+        box = QWidget()
+        box_row = QHBoxLayout(box)
+        box_row.setContentsMargins(0, 0, 0, 0)
+        box_row.setSpacing(11)
+        box_row.addWidget(logo)
+        box_row.addLayout(lockup)
+        self._brand_box = box
+        self._brand_fx = QGraphicsOpacityEffect(box)
+        self._brand_fx.setEnabled(False)
+        box.setGraphicsEffect(self._brand_fx)
+        self._brand_fade = QVariantAnimation(self)
+        self._brand_fade.setDuration(240)
+        self._brand_fade.setStartValue(0.0)
+        self._brand_fade.setEndValue(1.0)
+        self._brand_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._brand_fade.valueChanged.connect(lambda v: self._brand_fx.setOpacity(float(v)))
+        self._brand_fade.finished.connect(lambda: self._brand_fx.setEnabled(False))
+        brow.addWidget(box)
         brow.addStretch(1)
         brow.addWidget(collapse)
         col.addWidget(brand)
@@ -1470,6 +1600,8 @@ class HomePage(QWidget):
         self._ver_label.setContentsMargins(11, 8, 11, 0)
         col.addWidget(self._ver_label)
 
+        self._nav_pill = _NavPill(bar, self._nav_group)
+
         self._nav_buttons = [
             self._nav_home,
             self._nav_live,
@@ -1487,16 +1619,50 @@ class HomePage(QWidget):
         # changed while another page was showing)
         self.home_requested.emit()
 
-    def _toggle_collapsed(self) -> None:
+    def _on_collapse_clicked(self) -> None:
+        self._live_folded = False  # the user's choice now; leave it alone
+        self._toggle_collapsed(animate=True)
+
+    def _toggle_collapsed(self, animate: bool = False) -> None:
+        """Fold/unfold the sidebar. Animated (the user's click) the width
+        glides, carrying the expand button with it; the logo + wordmark leave
+        as the fold starts and return once the unfold has room for them.
+        Instant for the automatic fold on entering Live TV (a page switch)."""
         self._collapsed = not self._collapsed
-        self._sidebar.setFixedWidth(
-            SIDEBAR_W_COLLAPSED if self._collapsed else SIDEBAR_W
-        )
-        self._brand_title.setVisible(not self._collapsed)
-        self._brand_sub.setVisible(not self._collapsed)
-        self._ver_label.setVisible(not self._collapsed)
+        target = SIDEBAR_W_COLLAPSED if self._collapsed else SIDEBAR_W
         for btn in self._nav_buttons:
             btn.set_collapsed(self._collapsed)
+        self._ver_label.setVisible(not self._collapsed)
+        anim = self._sidebar_anim
+        anim.stop()
+        if self._collapsed or not animate:
+            self._set_brand_visible(not self._collapsed)
+        if not animate:
+            self._sidebar.setFixedWidth(target)
+            return
+        anim.setStartValue(self._sidebar.width())
+        anim.setEndValue(target)
+        anim.start()
+
+    def _set_brand_visible(self, on: bool, fade: bool = False) -> None:
+        self._brand_fade.stop()
+        self._brand_fx.setEnabled(fade)
+        if fade:
+            self._brand_fx.setOpacity(0.0)
+        self._brand_box.setVisible(on)
+        if fade:
+            self._brand_fade.start()
+
+    def _on_sidebar_width(self, width) -> None:
+        self._sidebar.setFixedWidth(int(width))
+        # Unfolding: bring the logo + wordmark in (fading) as soon as the
+        # row has room for them beside the expand button, not at the end.
+        if not self._collapsed and not self._brand_box.isVisible() and int(width) >= _BRAND_ROOM_W:
+            self._set_brand_visible(True, fade=True)
+
+    def _on_sidebar_anim_done(self) -> None:
+        if not self._collapsed and not self._brand_box.isVisible():
+            self._set_brand_visible(True, fade=True)
 
     # ------------------------------------------------------------------ #
     # Content stack
@@ -1535,6 +1701,13 @@ class HomePage(QWidget):
         motion.crossfade(
             self._stack, index, enabled=PAGE_LIVE not in (cur_index, index)
         )
+        if index == PAGE_LIVE and not self._collapsed:
+            self._toggle_collapsed()
+            self._live_folded = True
+        elif index != PAGE_LIVE and self._live_folded:
+            self._live_folded = False
+            if self._collapsed:
+                self._toggle_collapsed()
 
     def set_live_page(self, widget: QWidget) -> None:
         """Install the host's Live TV (channel browser + video) widget into
