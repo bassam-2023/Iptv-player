@@ -1,0 +1,16 @@
+{
+    "contexts_after_new_flags": 0,
+    "failures": 0,
+    "minimized_drops": 0,
+    "minimized_keeps_playing": true,
+    "new_window_flags_keep_playing": true,
+    "new_window_keeps_playing": true,
+    "no_render_context_before_show": true,
+    "pause_holds": true,
+    "rapid_switches_keep_playing": true,
+    "rapid_switches_no_reconnect": true,
+    "rapid_switches_start_once": true,
+    "resume_moves": true,
+    "stop_forgets_the_stream": true,
+    "stop_stays_stopped": true
+}

@@ -1,0 +1,275 @@
+[
+ {
+  "name": "SPORTS 1 4k+",
+  "clean": "SPORTS 1 4k+",
+  "initials": "S14",
+  "hue": 322,
+  "quality": "4k"
+ },
+ {
+  "name": "BBC One HD",
+  "clean": "BBC One HD",
+  "initials": "BOH",
+  "hue": 233,
+  "quality": "hd"
+ },
+ {
+  "name": "beIN Sports FHD",
+  "clean": "beIN Sports FHD",
+  "initials": "BSF",
+  "hue": 327,
+  "quality": "hd"
+ },
+ {
+  "name": "⭐ VIP ⭐ Movies",
+  "clean": "VIP Movies",
+  "initials": "VM",
+  "hue": 16,
+  "quality": null
+ },
+ {
+  "name": "🇬🇧 UK | News",
+  "clean": "UK | News",
+  "initials": "UN",
+  "hue": 19,
+  "quality": null
+ },
+ {
+  "name": "  spaced   out  name ",
+  "clean": "spaced out name",
+  "initials": "SON",
+  "hue": 261,
+  "quality": null
+ },
+ {
+  "name": "AR | قناة الجزيرة",
+  "clean": "AR | قناة الجزيرة",
+  "initials": "Aقا",
+  "hue": 350,
+  "quality": null
+ },
+ {
+  "name": "---",
+  "clean": "---",
+  "initials": "?",
+  "hue": 195,
+  "quality": null
+ },
+ {
+  "name": "★★★",
+  "clean": "★★★",
+  "initials": "★★★",
+  "hue": 219,
+  "quality": null
+ },
+ {
+  "name": "hevc channel",
+  "clean": "hevc channel",
+  "initials": "HC",
+  "hue": 287,
+  "quality": "hd"
+ },
+ {
+  "name": "UHD Test",
+  "clean": "UHD Test",
+  "initials": "UT",
+  "hue": 319,
+  "quality": "4k"
+ },
+ {
+  "name": "a-b_c/d|e",
+  "clean": "a-b_c/d|e",
+  "initials": "ABC",
+  "hue": 310,
+  "quality": null
+ },
+ {
+  "name": "x",
+  "clean": "x",
+  "initials": "X",
+  "hue": 290,
+  "quality": null
+ },
+ {
+  "name": "été France 2",
+  "clean": "été France 2",
+  "initials": "ÉF2",
+  "hue": 289,
+  "quality": null
+ },
+ {
+  "name": "Straße",
+  "clean": "Straße",
+  "initials": "STR",
+  "hue": 184,
+  "quality": null
+ },
+ {
+  "name": "😀",
+  "clean": "😀",
+  "initials": "😀",
+  "hue": 202,
+  "quality": null
+ },
+ {
+  "name": "— Dash —",
+  "clean": "Dash",
+  "initials": "DAS",
+  "hue": 284,
+  "quality": null
+ },
+ {
+  "name": "A^B`C",
+  "clean": "ABC",
+  "initials": "ABC",
+  "hue": 288,
+  "quality": null
+ },
+ {
+  "name": "tab\there",
+  "clean": "tab here",
+  "initials": "TH",
+  "hue": 325,
+  "quality": null
+ },
+ {
+  "name": "new\nline",
+  "clean": "new line",
+  "initials": "NL",
+  "hue": 190,
+  "quality": null
+ },
+ {
+  "name": "‍zero️width︎",
+  "clean": "zerowidth",
+  "initials": "ZER",
+  "hue": 240,
+  "quality": null
+ },
+ {
+  "name": "• bullet · dot",
+  "clean": "bullet · dot",
+  "initials": "BD",
+  "hue": 192,
+  "quality": null
+ },
+ {
+  "name": "* star .",
+  "clean": "star",
+  "initials": "STA",
+  "hue": 272,
+  "quality": null
+ },
+ {
+  "name": "4K",
+  "clean": "4K",
+  "initials": "4K",
+  "hue": 317,
+  "quality": "4k"
+ },
+ {
+  "name": "hd",
+  "clean": "hd",
+  "initials": "HD",
+  "hue": 194,
+  "quality": "hd"
+ },
+ {
+  "name": "Fhd sport",
+  "clean": "Fhd sport",
+  "initials": "FS",
+  "hue": 272,
+  "quality": "hd"
+ },
+ {
+  "name": "日本語チャンネル",
+  "clean": "日本語チャンネル",
+  "initials": "日本語",
+  "hue": 250,
+  "quality": null
+ },
+ {
+  "name": "1 2 3 4",
+  "clean": "1 2 3 4",
+  "initials": "123",
+  "hue": 228,
+  "quality": null
+ },
+ {
+  "name": "_under_score_",
+  "clean": "_under_score_",
+  "initials": "US",
+  "hue": 25,
+  "quality": null
+ },
+ {
+  "name": "Channel 🏻 tone",
+  "clean": "Channel tone",
+  "initials": "CT",
+  "hue": 337,
+  "quality": null
+ },
+ {
+  "name": "non breaking spaces",
+  "clean": "non breaking spaces",
+  "initials": "NBS",
+  "hue": 241,
+  "quality": null
+ },
+ {
+  "name": "İstanbul TV",
+  "clean": "İstanbul TV",
+  "initials": "İT",
+  "hue": 285,
+  "quality": null
+ },
+ {
+  "name": "Σίσυφος",
+  "clean": "Σίσυφος",
+  "initials": "ΣΊΣ",
+  "hue": 321,
+  "quality": null
+ },
+ {
+  "name": "🇺🇸",
+  "clean": "🇺🇸",
+  "initials": "🇺🇸",
+  "hue": 352,
+  "quality": null
+ },
+ {
+  "name": "|",
+  "clean": "|",
+  "initials": "?",
+  "hue": 294,
+  "quality": null
+ },
+ {
+  "name": "   ",
+  "clean": "",
+  "initials": "?",
+  "hue": 266,
+  "quality": null
+ },
+ {
+  "name": "A",
+  "clean": "A",
+  "initials": "A",
+  "hue": 235,
+  "quality": null
+ },
+ {
+  "name": "ß",
+  "clean": "ß",
+  "initials": "SS",
+  "hue": 173,
+  "quality": null
+ },
+ {
+  "name": "™ Brand®",
+  "clean": "Brand",
+  "initials": "BRA",
+  "hue": 197,
+  "quality": null
+ }
+]

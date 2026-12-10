@@ -1,0 +1,169 @@
+{
+ "scenario": "fixed under a nickname in use: it gets a number",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"Home\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n",
+  "IPTVPlayer/favorites.json": "{\n  \"Home\": [\n    {\n      \"id\": 7,\n      \"name\": \"Seven\"\n    }\n  ],\n  \"Other\": [\n    {\n      \"id\": 8,\n      \"name\": \"Eight\"\n    }\n  ]\n}\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"name\": \"Home\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"good\",\n    \"password\": \"@@DPAPI:c3RhbGU=@@\"\n  },\n  {\n    \"name\": \"Other\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"good\",\n    \"password\": \"@@DPAPI:cHc=@@\"\n  },\n  {\n    \"name\": \"Other (2)\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"good\",\n    \"password\": \"@@DPAPI:cHc=@@\"\n  }\n]\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Fix profile",
+     "head": "Fix profile",
+     "sub": "Couldn't sign in to “Home”. Check the details below.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "pass"
+     ],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "Home",
+      "host": "@@PANEL@@",
+      "user": "good",
+      "pass": "stale"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Fix profile",
+     "head": "Fix profile",
+     "sub": "Couldn't sign in to “Home”. Check the details below.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "Other",
+      "host": "@@PANEL@@",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": {
+   "user_info": {
+    "username": "u",
+    "auth": 1,
+    "status": "Active",
+    "exp_date": "1900000000",
+    "max_connections": "1",
+    "active_cons": "0"
+   },
+   "splash": {
+    "title": "Connecting to Other (3)",
+    "host": "@@BARE@@",
+    "status": "Signing in…",
+    "shown": true
+   }
+  },
+  "window": {
+   "built": 1,
+   "client": [
+    "@@PANEL@@",
+    "good"
+   ],
+   "closed": false,
+   "adopted": {
+    "names": [
+     "Other (3)",
+     "Other",
+     "Other (2)"
+    ],
+    "profile": [
+     "Other (3)",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ],
+    "client": [
+     "@@PANEL@@",
+     "good"
+    ],
+    "info": {
+     "username": "u",
+     "auth": 1,
+     "status": "Active",
+     "exp_date": "1900000000",
+     "max_connections": "1",
+     "active_cons": "0"
+    }
+   }
+  },
+  "disk": {
+   "profiles": [
+    [
+     "Other (3)",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ],
+    [
+     "Other",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ],
+    [
+     "Other (2)",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ]
+   ],
+   "active": "Other (3)",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {
+    "Other (3)": [
+     {
+      "id": 7,
+      "name": "Seven"
+     }
+    ],
+    "Other": [
+     {
+      "id": 8,
+      "name": "Eight"
+     }
+    ],
+    "Other (2)": []
+   }
+  }
+ }
+}

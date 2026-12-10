@@ -1,0 +1,1 @@
+{"events": [{"t": 2.094, "event": "reconnecting:1"}, {"t": 8.037, "event": "reconnecting:2"}, {"t": 15.033, "event": "stream_unhealthy"}, {"t": 15.033, "event": "failed"}], "last_error": "This channel isn't available on the server (404 Not Found)."}

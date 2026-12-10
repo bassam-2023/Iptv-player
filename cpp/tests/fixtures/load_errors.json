@@ -1,0 +1,387 @@
+[
+ {
+  "error": "",
+  "hint": "",
+  "text": "The server couldn't deliver this stream."
+ },
+ {
+  "error": "",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "",
+  "hint": "HTTP error 500",
+  "text": "The server couldn't deliver this stream."
+ },
+ {
+  "error": "loading failed",
+  "hint": "",
+  "text": "The server couldn't deliver this stream."
+ },
+ {
+  "error": "loading failed",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "loading failed",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "loading failed",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "loading failed",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "loading failed",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "loading failed",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "loading failed",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "loading failed",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "loading failed",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "loading failed",
+  "hint": "HTTP error 500",
+  "text": "The server couldn't deliver this stream."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "",
+  "text": "This stream's format isn't supported."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unrecognized file format",
+  "hint": "HTTP error 500",
+  "text": "This stream's format isn't supported."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "",
+  "text": "This stream's format isn't supported."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "Unknown format",
+  "hint": "HTTP error 500",
+  "text": "This stream's format isn't supported."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "",
+  "text": "The stream contained no playable audio or video."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "no audio or video data played",
+  "hint": "HTTP error 500",
+  "text": "The stream contained no playable audio or video."
+ },
+ {
+  "error": "not supported",
+  "hint": "",
+  "text": "This stream isn't supported."
+ },
+ {
+  "error": "not supported",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "not supported",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "not supported",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "not supported",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "not supported",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "not supported",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "not supported",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "not supported",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "not supported",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "not supported",
+  "hint": "HTTP error 500",
+  "text": "This stream isn't supported."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "",
+  "text": "This stream isn't supported."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "HTTP error 404 Not Found",
+  "text": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "HTTP error 403",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "server returned 509",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "Connection refused",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "timed out",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "failed to resolve",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "Network unreachable",
+  "text": "Couldn't reach the server. Check your connection and try again."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "HTTP error 401",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "HTTP error 456",
+  "text": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "error": "unsupported x",
+  "hint": "HTTP error 500",
+  "text": "This stream isn't supported."
+ }
+]

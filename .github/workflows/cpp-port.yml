@@ -1,0 +1,83 @@
+# Builds, tests and packages the C++ port: one Release build with the installer, and one
+# AddressSanitizer build. It runs on a push to cpp-port. GitHub can start a workflow by hand only
+# when its file is on the default branch, which this one isn't yet.
+#
+# Cost: Windows runners count double against a private repository's included minutes, and nobody
+# has seen this account's allowance. Pushes to cpp-port are made only with the owner's OK, a newer
+# push cancels a run still going, and each job stops after 40 minutes.
+name: C++ port
+
+on:
+  push:
+    branches: [cpp-port]
+  workflow_dispatch:
+
+concurrency:
+  group: cpp-port
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: cpp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        with:
+          path: cpp/deps
+          key: cpp-deps-${{ hashFiles('cpp/tools/fetch_deps.py') }}
+      - name: Fetch pinned dependencies
+        run: |
+          pip install py7zr
+          python tools/fetch_deps.py
+      - name: Build, warnings as errors
+        run: cmd /c build.bat
+      - name: Test
+        run: |
+          $env:PATH = "$PWD\deps\qt\6.11.1\msvc2022_64\bin;$env:PATH"
+          .\build\iptv_tests.exe
+      - name: Package
+        run: python tools/package.py
+      - name: Installer
+        run: deps\innosetup\tools\ISCC.exe installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: cpp/dist/installer/*.exe
+          retention-days: 7
+
+  address-sanitizer:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: cpp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        with:
+          path: cpp/deps
+          key: cpp-deps-${{ hashFiles('cpp/tools/fetch_deps.py') }}
+      - name: Fetch pinned dependencies
+        run: |
+          pip install py7zr
+          python tools/fetch_deps.py
+      - name: Build tests with AddressSanitizer
+        run: cmd /c build.bat asan
+      - name: Test
+        env:
+          ASAN_OPTIONS: windows_hook_rtl_allocators=true:detect_leaks=0
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $tools = Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
+          $env:PATH = "$vs\VC\Tools\MSVC\$tools\bin\Hostx64\x64;$PWD\deps\qt\6.11.1\msvc2022_64\bin;$env:PATH"
+          .\build-asan\iptv_tests.exe

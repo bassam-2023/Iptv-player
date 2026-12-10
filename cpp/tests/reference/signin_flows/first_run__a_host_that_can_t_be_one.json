@@ -1,0 +1,243 @@
+{
+ "scenario": "first run, a host that can't be one",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "",
+      "user": "",
+      "pass": ""
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "not a host!",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "not a host!",
+     "fields": {
+      "name": "",
+      "host": "not a host!",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "host",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "http://",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "http://",
+     "fields": {
+      "name": "",
+      "host": "http://",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "snapshot",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "host",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "host",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": null,
+  "disk": {
+   "profiles": [],
+   "active": "",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {}
+  }
+ }
+}

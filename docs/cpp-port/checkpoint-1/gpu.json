@@ -1,0 +1,14 @@
+{
+    "decoder_frame_drop_count": 0,
+    "first_frame_ms": 146,
+    "frame_drop_count": 0,
+    "gui_lag_p99_ms": 0.12199999999999989,
+    "hwdec_current": "nvdec",
+    "mistimed_frame_count": 0,
+    "muted": true,
+    "played": true,
+    "swaps_per_s": 50,
+    "video_codec": "H.265 / HEVC (High Efficiency Video Coding)",
+    "vo_delayed_frame_count": 0,
+    "width": 3840
+}

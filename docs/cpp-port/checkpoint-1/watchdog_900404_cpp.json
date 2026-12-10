@@ -1,0 +1,21 @@
+{
+    "events": [
+        {
+            "event": "reconnecting:1",
+            "t": 2.111
+        },
+        {
+            "event": "reconnecting:2",
+            "t": 7.992
+        },
+        {
+            "event": "stream_unhealthy",
+            "t": 14.994
+        },
+        {
+            "event": "failed",
+            "t": 14.994
+        }
+    ],
+    "last_error": "This channel isn't available on the server (404 Not Found)."
+}

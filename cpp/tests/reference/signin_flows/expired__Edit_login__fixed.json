@@ -1,0 +1,178 @@
+{
+ "scenario": "expired, Edit login, fixed",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"Home\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"name\": \"Home\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"expired\",\n    \"password\": \"@@DPAPI:cHc=@@\"\n  }\n]\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "choose",
+    "state": {
+     "dialog": "card",
+     "title": "Subscription problem",
+     "texts": [
+      [
+       "DialogTitle",
+       "Subscription problem"
+      ],
+      [
+       "DialogText",
+       "“Home” can't play right now"
+      ],
+      [
+       "DialogTextDim",
+       "Your IPTV subscription is expired. Your username and password are fine — contact your provider to renew or re-enable it."
+      ]
+     ],
+     "buttons": [
+      [
+       "",
+       "DialogClose",
+       false
+      ],
+      [
+       "Edit login…",
+       "LoginCancelBtn",
+       false
+      ],
+      [
+       "Continue",
+       "HeroResume",
+       true
+      ]
+     ]
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Fix profile",
+     "head": "Fix profile",
+     "sub": "Couldn't sign in to “Home”. Check the details below.",
+     "status": "Your IPTV subscription is expired. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "Home",
+      "host": "@@PANEL@@",
+      "user": "expired",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Fix profile",
+     "head": "Fix profile",
+     "sub": "Couldn't sign in to “Home”. Check the details below.",
+     "status": "Your IPTV subscription is expired. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "Home",
+      "host": "@@PANEL@@",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": {
+   "user_info": {
+    "username": "u",
+    "auth": 1,
+    "status": "Active",
+    "exp_date": "1900000000",
+    "max_connections": "1",
+    "active_cons": "0"
+   },
+   "splash": {
+    "title": "Connecting to Home",
+    "host": "@@BARE@@",
+    "status": "Signing in…",
+    "shown": true
+   }
+  },
+  "window": {
+   "built": 1,
+   "client": [
+    "@@PANEL@@",
+    "expired"
+   ],
+   "closed": false,
+   "adopted": {
+    "names": [
+     "Home"
+    ],
+    "profile": [
+     "Home",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ],
+    "client": [
+     "@@PANEL@@",
+     "good"
+    ],
+    "info": {
+     "username": "u",
+     "auth": 1,
+     "status": "Active",
+     "exp_date": "1900000000",
+     "max_connections": "1",
+     "active_cons": "0"
+    }
+   }
+  },
+  "disk": {
+   "profiles": [
+    [
+     "Home",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ]
+   ],
+   "active": "Home",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {
+    "Home": []
+   }
+  }
+ }
+}

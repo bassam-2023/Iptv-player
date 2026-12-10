@@ -1,0 +1,71 @@
+name: Build & Release
+
+# Push a tag like v3.0.1 -> builds, tests and packages the app (cpp/), builds the installer and
+# publishes a Release with it. The tag must match the version in cpp/CMakeLists.txt, which the exe,
+# its version resource and the installer carry: the job stops if they differ. Started by hand, it
+# builds, tests and packages but publishes nothing.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: cpp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: cpp/deps
+          key: cpp-deps-${{ hashFiles('cpp/tools/fetch_deps.py') }}
+
+      - name: Check the tag against the app's version
+        id: ver
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(IPTVPlayer VERSION ([0-9.]+)').Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Error "tag $env:GITHUB_REF_NAME doesn't match the version in cpp/CMakeLists.txt ($version)"
+            exit 1
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Fetch pinned dependencies
+        run: |
+          pip install py7zr
+          python tools/fetch_deps.py
+
+      - name: Build, warnings as errors
+        run: cmd /c build.bat
+
+      - name: Test
+        run: |
+          $env:PATH = "$PWD\deps\qt\6.11.1\msvc2022_64\bin;$env:PATH"
+          .\build\iptv_tests.exe
+
+      - name: Package
+        run: python tools/package.py
+
+      - name: Installer
+        run: deps\innosetup\tools\ISCC.exe "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer.iss
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "IPTV Player ${{ steps.ver.outputs.version }}"
+          generate_release_notes: true
+          files: cpp/dist/installer/*.exe

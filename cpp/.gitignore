@@ -1,0 +1,6 @@
+build/
+build-asan/
+deps/
+dist/
+*.user
+soakbin/

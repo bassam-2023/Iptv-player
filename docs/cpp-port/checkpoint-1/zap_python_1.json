@@ -1,0 +1,114 @@
+{
+ "ids": [
+  163571,
+  163572,
+  200000,
+  200001
+ ],
+ "rounds": 3,
+ "dwell_s": 5.0,
+ "provider": "local",
+ "modes": {
+  "current": {
+   "summary": {
+    "switches": 12,
+    "failed": 0,
+    "first_frame_median_ms": 554.2,
+    "first_frame_max_ms": 722.0,
+    "first_frame_min_ms": 500.3,
+    "moving_median_ms": 541.1,
+    "moving_max_ms": 719.9,
+    "file_loaded_median_ms": 499.9,
+    "stalls": 0,
+    "stall_total_ms": 0,
+    "switches_with_stall": 0
+   },
+   "zaps": [
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 491.1,
+     "first_frame_ms": 513.3,
+     "moving_ms": 517.9
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 477.7,
+     "first_frame_ms": 710.9,
+     "moving_ms": 711.2
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 520.9,
+     "moving_ms": 545.3,
+     "first_frame_ms": 558.2
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 475.2,
+     "first_frame_ms": 711.4,
+     "moving_ms": 711.7
+    },
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 676.5,
+     "moving_ms": 702.3,
+     "first_frame_ms": 722.0
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 510.8,
+     "moving_ms": 535.4,
+     "first_frame_ms": 548.2
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 483.9,
+     "first_frame_ms": 719.6,
+     "moving_ms": 719.9
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 508.6,
+     "moving_ms": 532.9,
+     "first_frame_ms": 546.1
+    },
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 526.2,
+     "moving_ms": 550.9,
+     "first_frame_ms": 566.3
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 472.7,
+     "first_frame_ms": 500.3,
+     "moving_ms": 502.7
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 512.3,
+     "moving_ms": 536.9,
+     "first_frame_ms": 550.3
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 478.2,
+     "first_frame_ms": 501.7,
+     "moving_ms": 504.4
+    }
+   ]
+  }
+ }
+}

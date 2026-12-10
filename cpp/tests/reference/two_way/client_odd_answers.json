@@ -1,0 +1,128 @@
+{
+ "auth_status": "Active",
+ "categories": [
+  {
+   "id": "1",
+   "name": "Sports"
+  },
+  {
+   "id": "2",
+   "name": "Numeric id"
+  },
+  {
+   "id": "3",
+   "name": "3"
+  },
+  {
+   "id": "4",
+   "name": "4"
+  }
+ ],
+ "streams": [
+  {
+   "id": 11,
+   "name": "One",
+   "category": "Sports",
+   "icon": "http://i/1.png",
+   "epg_id": "e1",
+   "kind": "live",
+   "num": 1,
+   "category_id": "1"
+  },
+  {
+   "id": 12,
+   "name": "spaced",
+   "category": "Numeric id",
+   "icon": null,
+   "epg_id": null,
+   "kind": "live",
+   "num": 2,
+   "category_id": "2"
+  },
+  {
+   "id": 13,
+   "name": "Channel 13",
+   "category": "unknown",
+   "icon": null,
+   "epg_id": null,
+   "kind": "live",
+   "num": null,
+   "category_id": "unknown"
+  },
+  {
+   "id": 14,
+   "name": "123",
+   "category": "",
+   "icon": null,
+   "epg_id": null,
+   "kind": "live",
+   "num": null,
+   "category_id": null
+  },
+  {
+   "id": 15,
+   "name": "Unicode قناة ⭐",
+   "category": "",
+   "icon": null,
+   "epg_id": "99",
+   "kind": "live",
+   "num": 7,
+   "category_id": null
+  }
+ ],
+ "short_epg": [
+  {
+   "title": "VGl0bGUgb25l",
+   "description": "RGVzY3JpYmVk",
+   "start_timestamp": "1700003600",
+   "stop_timestamp": 1700007200
+  },
+  {
+   "title": "RWFybGllcg==",
+   "description": "",
+   "start_timestamp": 1700000000,
+   "stop_timestamp": "1700003600"
+  },
+  {
+   "title": "",
+   "description": null,
+   "start_timestamp": 1700007200,
+   "stop_timestamp": 1700010800
+  },
+  {
+   "title": "bad padding!",
+   "start_timestamp": 1700010800,
+   "stop_timestamp": 1700014400
+  },
+  {
+   "title": "no times"
+  },
+  "not a dict"
+ ],
+ "table": [
+  {
+   "title": "Earlier",
+   "start": 1700000000,
+   "end": 1700003600,
+   "description": ""
+  },
+  {
+   "title": "Title one",
+   "start": 1700003600,
+   "end": 1700007200,
+   "description": "Described"
+  },
+  {
+   "title": "—",
+   "start": 1700007200,
+   "end": 1700010800,
+   "description": ""
+  },
+  {
+   "title": "bad padding!",
+   "start": 1700010800,
+   "end": 1700014400,
+   "description": ""
+  }
+ ]
+}

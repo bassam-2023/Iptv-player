@@ -1,0 +1,18 @@
+d3d-hwaccel always compiles video/filter/vf_d3d11vpp.c, which calls functions from
+video/out/gpu/d3d11_helpers.c, but meson.build adds that file (and its dxgi-debug-d3d11 check) only with
+d3d11, ANGLE on win32 or Vulkan on win32. With all three off the DLL doesn't link. Add the file, and the
+check that defines HAVE_DXGI_DEBUG_D3D11, when d3d-hwaccel is on and nothing else already did.
+
+--- a/meson.build
++++ b/meson.build
+@@ -1438,6 +1438,10 @@
+     sources += files('video/d3d.c',
+                      'video/filter/vf_d3d11vpp.c')
+ endif
++if features['d3d-hwaccel'] and not (features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32))
++    sources += files('video/out/gpu/d3d11_helpers.c')
++    features += {'dxgi-debug-d3d11': cc.has_header_symbol('d3d11sdklayers.h', 'DXGI_DEBUG_D3D11')}
++endif
+
+ amf = cc.has_header('AMF/core/Factory.h', required:
+     get_option('amf').require(features['d3d-hwaccel']))

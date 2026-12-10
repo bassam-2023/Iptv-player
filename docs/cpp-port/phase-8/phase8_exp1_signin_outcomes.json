@@ -1,0 +1,225 @@
+[
+ {
+  "mode": "good",
+  "early": "0",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "signin_answer",
+   "window_shown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 229,
+   "signin_answer": 338,
+   "window_shown": 638,
+   "mpv_start_file": 644,
+   "first_frame": 1182
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "good",
+  "early": "1",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "window_shown",
+   "signin_answer",
+   "window_reshown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 194,
+   "window_shown": 483,
+   "signin_answer": 487,
+   "window_reshown": 498,
+   "mpv_start_file": 500,
+   "first_frame": 1039
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "wrong",
+  "early": "0",
+  "exit": 0,
+  "order": [
+   "mw_built",
+   "signin_answer",
+   "window_hidden_for_dialog"
+  ],
+  "marks": {
+   "mw_built": 185,
+   "signin_answer": 295,
+   "window_hidden_for_dialog": 296
+  },
+  "stream_requests": [],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "wrong",
+  "early": "1",
+  "exit": 0,
+  "order": [
+   "mw_built",
+   "window_shown",
+   "signin_answer",
+   "window_hidden_for_dialog"
+  ],
+  "marks": {
+   "mw_built": 181,
+   "window_shown": 475,
+   "signin_answer": 479,
+   "window_hidden_for_dialog": 490
+  },
+  "stream_requests": [],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "expired",
+  "early": "0",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "signin_answer",
+   "window_hidden_for_dialog",
+   "window_shown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 183,
+   "signin_answer": 294,
+   "window_hidden_for_dialog": 295,
+   "window_shown": 595,
+   "mpv_start_file": 750,
+   "first_frame": 1291
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "expired",
+  "early": "1",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "window_shown",
+   "signin_answer",
+   "window_hidden_for_dialog",
+   "window_reshown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 190,
+   "window_shown": 481,
+   "signin_answer": 485,
+   "window_hidden_for_dialog": 495,
+   "window_reshown": 498,
+   "mpv_start_file": 640,
+   "first_frame": 1178
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "http500",
+  "early": "0",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "signin_answer",
+   "window_shown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 185,
+   "signin_answer": 295,
+   "window_shown": 587,
+   "mpv_start_file": 743,
+   "first_frame": 1279
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ },
+ {
+  "mode": "http500",
+  "early": "1",
+  "exit": "running after 6 s",
+  "order": [
+   "mw_built",
+   "window_shown",
+   "signin_answer",
+   "window_reshown",
+   "mpv_start_file",
+   "first_frame"
+  ],
+  "marks": {
+   "mw_built": 188,
+   "window_shown": 485,
+   "signin_answer": 489,
+   "window_reshown": 499,
+   "mpv_start_file": 644,
+   "first_frame": 1180
+  },
+  "stream_requests": [
+   "/live/u/p/163571.ts"
+  ],
+  "api": [
+   "/player_api.php",
+   "/player_api.php?get_live_categories",
+   "/player_api.php?get_live_streams",
+   "/player_api.php?get_short_epg"
+  ]
+ }
+]

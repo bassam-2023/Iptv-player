@@ -1,0 +1,848 @@
+{
+ "scenario": "first run, every refusal in turn",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "",
+      "user": "",
+      "pass": ""
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "wrong",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "pass"
+     ],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "wrong",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "pass"
+     ],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "expired",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is expired. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "expired",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is expired. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "banned",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is banned. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "banned",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is banned. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "disabled",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is disabled. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "disabled",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your IPTV subscription is disabled. Your username and password are fine — contact your provider to renew or re-enable it.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http401",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "pass"
+     ],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http401",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider rejected the username or password.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "pass"
+     ],
+     "focus": "pass",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http403",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ refused access (HTTP 403) — the account may be blocked, or the provider is blocking this connection.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http403",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ refused access (HTTP 403) — the account may be blocked, or the provider is blocking this connection.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http404",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ has no IPTV panel at that address (HTTP 404) — check the host and port.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http404",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ has no IPTV panel at that address (HTTP 404) — check the host and port.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http429",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http429",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http500",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider's server is having trouble (HTTP 500). Try again in a minute.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http500",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "The provider's server is having trouble (HTTP 500). Try again in a minute.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http509",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http509",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http512",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "http512",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "Your account's connection limit is in use — stop playback on your other devices, then try again.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [],
+     "focus": null,
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "notjson",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "snapshot",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ didn't answer like an IPTV panel (HTTP 200, not JSON) — check the host address.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "notjson",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "@@BARE@@ didn't answer like an IPTV panel (HTTP 200, not JSON) — check the host address.",
+     "status_shown": true,
+     "tone": "error",
+     "invalid": [
+      "host"
+     ],
+     "focus": "host",
+     "selected": "@@PANEL@@",
+     "fields": {
+      "name": "",
+      "host": "@@PANEL@@",
+      "user": "notjson",
+      "pass": "x"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": null,
+  "disk": {
+   "profiles": [],
+   "active": "",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {}
+  }
+ }
+}

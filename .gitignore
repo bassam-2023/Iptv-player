@@ -1,0 +1,43 @@
+# Credentials / local state — NEVER commit.
+config.toml
+*.toml.tmp
+favorites.json
+profiles.json
+recent.json
+progress.json
+*.json.tmp
+*.toml.*.tmp
+*.json.*.tmp
+*.bak
+
+# Native libmpv runtime: cpp/tools/fetch_deps.py puts it in cpp/deps, which cpp/.gitignore ignores.
+# These catch a stray copy anywhere else, such as the one the Python app used at the repo root.
+libmpv-2.dll
+mpv-2.dll
+mpv-1.dll
+libmpv*.dll
+/libmpv/
+
+# Python (the build and test tools)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+
+# Build artifacts
+dist/
+*.7z
+7zr.exe
+
+# Logs / editors
+*.log
+.vscode/
+.idea/
+
+# Local test media / outputs (see cpp/tests/compat/local_provider.py): tools/perf/media is where it used to live
+cpp/tests/media/
+tools/perf/media/
+tools/perf/out/
+perf_out/

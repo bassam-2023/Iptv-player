@@ -1,0 +1,113 @@
+{
+ "ids": [
+  163571,
+  163572,
+  200000,
+  200001
+ ],
+ "rounds": 3,
+ "dwell_s": 5.0,
+ "provider": "local",
+ "modes": {
+  "current": {
+   "summary": {
+    "switches": 12,
+    "failed": 0,
+    "first_frame_median_ms": 564.4,
+    "first_frame_max_ms": 722.8,
+    "first_frame_min_ms": 495.6,
+    "moving_median_ms": 546.1,
+    "moving_max_ms": 709.3,
+    "file_loaded_median_ms": 489.5,
+    "stalls": 0,
+    "stall_total_ms": 0,
+    "switches_with_stall": 0
+   },
+   "zaps": [
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 477.8,
+     "first_frame_ms": 706.4,
+     "moving_ms": 706.7
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 521.2,
+     "moving_ms": 547.4,
+     "first_frame_ms": 565.1
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 684.3,
+     "moving_ms": 709.3,
+     "first_frame_ms": 722.8
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 484.3,
+     "first_frame_ms": 506.3,
+     "moving_ms": 508.6
+    },
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 494.6,
+     "first_frame_ms": 516.7,
+     "moving_ms": 519.3
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 478.7,
+     "first_frame_ms": 708.4,
+     "moving_ms": 708.6
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 521.6,
+     "moving_ms": 546.1,
+     "first_frame_ms": 563.7
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 473.3,
+     "first_frame_ms": 495.6,
+     "moving_ms": 498.0
+    },
+    {
+     "id": 163572,
+     "stalls": [],
+     "file_loaded_ms": 474.8,
+     "first_frame_ms": 704.5,
+     "moving_ms": 704.9
+    },
+    {
+     "id": 200000,
+     "stalls": [],
+     "file_loaded_ms": 520.8,
+     "moving_ms": 545.8,
+     "first_frame_ms": 558.7
+    },
+    {
+     "id": 200001,
+     "stalls": [],
+     "file_loaded_ms": 526.6,
+     "first_frame_ms": 565.1
+    },
+    {
+     "id": 163571,
+     "stalls": [],
+     "file_loaded_ms": 464.2,
+     "moving_ms": 489.2,
+     "first_frame_ms": 502.4
+    }
+   ]
+  }
+ }
+}

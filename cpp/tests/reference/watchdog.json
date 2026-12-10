@@ -1,0 +1,149 @@
+[
+ {
+  "scenario": "connection drops",
+  "stream_id": 900001,
+  "seconds": 30,
+  "attempts": 3,
+  "events": [
+   "started",
+   "reconnecting:1",
+   "started",
+   "recovered",
+   "reconnecting:1",
+   "started",
+   "recovered"
+  ],
+  "times_s": [
+   0.53,
+   10.52,
+   11.22,
+   13.0,
+   21.18,
+   21.68,
+   24.01
+  ],
+  "last_error": ""
+ },
+ {
+  "scenario": "stream stalls",
+  "stream_id": 900002,
+  "seconds": 40,
+  "attempts": 3,
+  "events": [
+   "started",
+   "reconnecting:1",
+   "started",
+   "recovered",
+   "reconnecting:1",
+   "started",
+   "recovered"
+  ],
+  "times_s": [
+   0.74,
+   18.1,
+   18.78,
+   21.1,
+   36.21,
+   36.94,
+   39.21
+  ],
+  "last_error": ""
+ },
+ {
+  "scenario": "server replays old video",
+  "stream_id": 900003,
+  "seconds": 45,
+  "attempts": 3,
+  "events": [
+   "started",
+   "reconnecting:1",
+   "started",
+   "recovered",
+   "stream_unhealthy"
+  ],
+  "times_s": [
+   0.73,
+   18.03,
+   18.55,
+   21.03,
+   42.09
+  ],
+  "last_error": ""
+ },
+ {
+  "scenario": "fails twice, then plays",
+  "stream_id": 900004,
+  "seconds": 30,
+  "attempts": 7,
+  "events": [
+   "reconnecting:1",
+   "reconnecting:2",
+   "started",
+   "recovered"
+  ],
+  "times_s": [
+   0.45,
+   6.03,
+   6.76,
+   9.03
+  ],
+  "last_error": ""
+ },
+ {
+  "scenario": "HTTP 403",
+  "stream_id": 900403,
+  "seconds": 24,
+  "attempts": 2,
+  "events": [
+   "reconnecting:1",
+   "reconnecting:2",
+   "stream_unhealthy",
+   "failed"
+  ],
+  "times_s": [
+   0.45,
+   6.06,
+   13.13,
+   13.13
+  ],
+  "last_error": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ },
+ {
+  "scenario": "HTTP 404",
+  "stream_id": 900404,
+  "seconds": 24,
+  "attempts": 2,
+  "events": [
+   "reconnecting:1",
+   "reconnecting:2",
+   "stream_unhealthy",
+   "failed"
+  ],
+  "times_s": [
+   0.45,
+   6.05,
+   13.12,
+   13.12
+  ],
+  "last_error": "This channel isn't available on the server (404 Not Found)."
+ },
+ {
+  "scenario": "HTTP 509",
+  "stream_id": 900509,
+  "seconds": 24,
+  "attempts": 2,
+  "events": [
+   "reconnecting:1",
+   "reconnecting:2",
+   "stream_unhealthy",
+   "failed"
+  ],
+  "times_s": [
+   0.45,
+   6.04,
+   13.07,
+   13.07
+  ],
+  "last_error": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."
+ }
+]

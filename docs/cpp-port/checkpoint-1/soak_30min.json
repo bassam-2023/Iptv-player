@@ -1,0 +1,301 @@
+{
+    "samples": [
+        {
+            "handles": 546,
+            "private_mb": 803.1328125,
+            "t_s": 29.994
+        },
+        {
+            "handles": 548,
+            "private_mb": 805.77734375,
+            "t_s": 59.996
+        },
+        {
+            "handles": 552,
+            "private_mb": 810.21875,
+            "t_s": 90.003
+        },
+        {
+            "handles": 556,
+            "private_mb": 800.9375,
+            "t_s": 119.999
+        },
+        {
+            "handles": 554,
+            "private_mb": 800.171875,
+            "t_s": 149.994
+        },
+        {
+            "handles": 558,
+            "private_mb": 803,
+            "t_s": 180.001
+        },
+        {
+            "handles": 562,
+            "private_mb": 798.546875,
+            "t_s": 209.997
+        },
+        {
+            "handles": 566,
+            "private_mb": 801.9453125,
+            "t_s": 240
+        },
+        {
+            "handles": 570,
+            "private_mb": 804.49609375,
+            "t_s": 269.994
+        },
+        {
+            "handles": 574,
+            "private_mb": 808.58984375,
+            "t_s": 300.007
+        },
+        {
+            "handles": 578,
+            "private_mb": 808.01171875,
+            "t_s": 330.003
+        },
+        {
+            "handles": 582,
+            "private_mb": 807.19140625,
+            "t_s": 359.999
+        },
+        {
+            "handles": 592,
+            "private_mb": 809.09375,
+            "t_s": 390
+        },
+        {
+            "handles": 592,
+            "private_mb": 791.5078125,
+            "t_s": 420.006
+        },
+        {
+            "handles": 596,
+            "private_mb": 792.47265625,
+            "t_s": 449.997
+        },
+        {
+            "handles": 594,
+            "private_mb": 793.6328125,
+            "t_s": 480
+        },
+        {
+            "handles": 598,
+            "private_mb": 794.953125,
+            "t_s": 509.997
+        },
+        {
+            "handles": 602,
+            "private_mb": 793.9296875,
+            "t_s": 539.997
+        },
+        {
+            "handles": 606,
+            "private_mb": 792.40234375,
+            "t_s": 570.016
+        },
+        {
+            "handles": 610,
+            "private_mb": 792.421875,
+            "t_s": 600.015
+        },
+        {
+            "handles": 614,
+            "private_mb": 793.58203125,
+            "t_s": 630.013
+        },
+        {
+            "handles": 618,
+            "private_mb": 792.5,
+            "t_s": 660.023
+        },
+        {
+            "handles": 622,
+            "private_mb": 793.765625,
+            "t_s": 690.02
+        },
+        {
+            "handles": 626,
+            "private_mb": 795.4375,
+            "t_s": 720.019
+        },
+        {
+            "handles": 630,
+            "private_mb": 795.43359375,
+            "t_s": 750.011
+        },
+        {
+            "handles": 634,
+            "private_mb": 788.51953125,
+            "t_s": 780.009
+        },
+        {
+            "handles": 638,
+            "private_mb": 794.34765625,
+            "t_s": 810.011
+        },
+        {
+            "handles": 642,
+            "private_mb": 795.95703125,
+            "t_s": 840.016
+        },
+        {
+            "handles": 646,
+            "private_mb": 795.97265625,
+            "t_s": 870.022
+        },
+        {
+            "handles": 650,
+            "private_mb": 796.1015625,
+            "t_s": 900.016
+        },
+        {
+            "handles": 654,
+            "private_mb": 795.57421875,
+            "t_s": 930.014
+        },
+        {
+            "handles": 658,
+            "private_mb": 795.75390625,
+            "t_s": 960.011
+        },
+        {
+            "handles": 662,
+            "private_mb": 796.23046875,
+            "t_s": 990.015
+        },
+        {
+            "handles": 666,
+            "private_mb": 795.5703125,
+            "t_s": 1020.01
+        },
+        {
+            "handles": 670,
+            "private_mb": 787.4296875,
+            "t_s": 1050.019
+        },
+        {
+            "handles": 674,
+            "private_mb": 796.85546875,
+            "t_s": 1080.021
+        },
+        {
+            "handles": 678,
+            "private_mb": 795.76953125,
+            "t_s": 1110.018
+        },
+        {
+            "handles": 682,
+            "private_mb": 797.10546875,
+            "t_s": 1140.031
+        },
+        {
+            "handles": 686,
+            "private_mb": 796.1015625,
+            "t_s": 1170.028
+        },
+        {
+            "handles": 690,
+            "private_mb": 797.046875,
+            "t_s": 1200.033
+        },
+        {
+            "handles": 694,
+            "private_mb": 798.046875,
+            "t_s": 1230.032
+        },
+        {
+            "handles": 698,
+            "private_mb": 797.0625,
+            "t_s": 1260.036
+        },
+        {
+            "handles": 702,
+            "private_mb": 796.17578125,
+            "t_s": 1290.033
+        },
+        {
+            "handles": 706,
+            "private_mb": 796.171875,
+            "t_s": 1320.025
+        },
+        {
+            "handles": 710,
+            "private_mb": 797.4765625,
+            "t_s": 1350.032
+        },
+        {
+            "handles": 714,
+            "private_mb": 797.47265625,
+            "t_s": 1380.027
+        },
+        {
+            "handles": 718,
+            "private_mb": 796.05078125,
+            "t_s": 1410.03
+        },
+        {
+            "handles": 722,
+            "private_mb": 796.59765625,
+            "t_s": 1440.033
+        },
+        {
+            "handles": 726,
+            "private_mb": 797.625,
+            "t_s": 1470.031
+        },
+        {
+            "handles": 730,
+            "private_mb": 797.52734375,
+            "t_s": 1500.034
+        },
+        {
+            "handles": 734,
+            "private_mb": 797.5234375,
+            "t_s": 1530.029
+        },
+        {
+            "handles": 738,
+            "private_mb": 797.9453125,
+            "t_s": 1560.033
+        },
+        {
+            "handles": 742,
+            "private_mb": 790.52734375,
+            "t_s": 1590.03
+        },
+        {
+            "handles": 746,
+            "private_mb": 798.55078125,
+            "t_s": 1620.037
+        },
+        {
+            "handles": 750,
+            "private_mb": 799.0703125,
+            "t_s": 1650.035
+        },
+        {
+            "handles": 754,
+            "private_mb": 799.05859375,
+            "t_s": 1680.03
+        },
+        {
+            "handles": 758,
+            "private_mb": 799.05859375,
+            "t_s": 1710.026
+        },
+        {
+            "handles": 762,
+            "private_mb": 798.546875,
+            "t_s": 1740.044
+        },
+        {
+            "handles": 766,
+            "private_mb": 798.79296875,
+            "t_s": 1770.056
+        }
+    ],
+    "started": 120,
+    "switches": 60
+}

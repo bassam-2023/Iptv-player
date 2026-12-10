@@ -1,0 +1,416 @@
+[
+ {
+  "host": "",
+  "normalized": "",
+  "problem": "Enter the server address, e.g. http://panel.example.com:8080",
+  "display": ""
+ },
+ {
+  "host": "  ",
+  "normalized": "",
+  "problem": "Enter the server address, e.g. http://panel.example.com:8080",
+  "display": ""
+ },
+ {
+  "host": "http://",
+  "normalized": "http::",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "http::"
+ },
+ {
+  "host": "https://",
+  "normalized": "https::",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "https::"
+ },
+ {
+  "host": "http:",
+  "normalized": "http://http:",
+  "problem": null,
+  "display": "http:"
+ },
+ {
+  "host": "http:/",
+  "normalized": "http://http:",
+  "problem": null,
+  "display": "http:"
+ },
+ {
+  "host": "ftp://x",
+  "normalized": "ftp://x",
+  "problem": "The server address must start with http:// or https://",
+  "display": "x"
+ },
+ {
+  "host": "ftp:",
+  "normalized": "http://ftp:",
+  "problem": null,
+  "display": "ftp:"
+ },
+ {
+  "host": "panel.tv",
+  "normalized": "http://panel.tv",
+  "problem": null,
+  "display": "panel.tv"
+ },
+ {
+  "host": "panel.tv:8080",
+  "normalized": "http://panel.tv:8080",
+  "problem": null,
+  "display": "panel.tv:8080"
+ },
+ {
+  "host": "PANEL.tv:8080",
+  "normalized": "http://panel.tv:8080",
+  "problem": null,
+  "display": "panel.tv:8080"
+ },
+ {
+  "host": "HTTP://PANEL.tv:80/",
+  "normalized": "http://panel.tv:80",
+  "problem": null,
+  "display": "panel.tv:80"
+ },
+ {
+  "host": "http://x:0",
+  "normalized": "http://x:0",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x:0"
+ },
+ {
+  "host": "http://x:99999",
+  "normalized": "http://x:99999",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x:99999"
+ },
+ {
+  "host": "http://x:abc",
+  "normalized": "http://x:abc",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x:abc"
+ },
+ {
+  "host": "http://x:",
+  "normalized": "http://x:",
+  "problem": null,
+  "display": "x:"
+ },
+ {
+  "host": "http://x:80/player_api.php",
+  "normalized": "http://x:80",
+  "problem": null,
+  "display": "x:80"
+ },
+ {
+  "host": "x/get.php?u=1",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://x/get.php/",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://x/sub/path/",
+  "normalized": "http://x/sub/path",
+  "problem": null,
+  "display": "x/sub/path"
+ },
+ {
+  "host": "http://x/sub/PATH",
+  "normalized": "http://x/sub/PATH",
+  "problem": null,
+  "display": "x/sub/PATH"
+ },
+ {
+  "host": "x?y=1",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "x#frag",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://x?y",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://x#y",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "//x",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "///x",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://a b",
+  "normalized": "http://a b",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "a b"
+ },
+ {
+  "host": "a b",
+  "normalized": "http://a b",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "a b"
+ },
+ {
+  "host": "http://a b:80",
+  "normalized": "http://a b:80",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "a b:80"
+ },
+ {
+  "host": "[::1]:80",
+  "normalized": "http://[::1]:80",
+  "problem": null,
+  "display": "[::1]:80"
+ },
+ {
+  "host": "http://[::1]:80/",
+  "normalized": "http://[::1]:80",
+  "problem": null,
+  "display": "[::1]:80"
+ },
+ {
+  "host": "http://[::1",
+  "normalized": "http://[::1",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "[::1"
+ },
+ {
+  "host": "http://[::1]x",
+  "normalized": "http://[::1]x",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "[::1]x"
+ },
+ {
+  "host": "http://::1",
+  "normalized": "http://::1",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "::1"
+ },
+ {
+  "host": "user:pw@host:80",
+  "normalized": "http://user:pw@host:80",
+  "problem": null,
+  "display": "user:pw@host:80"
+ },
+ {
+  "host": "http://user:pw@host:80",
+  "normalized": "http://user:pw@host:80",
+  "problem": null,
+  "display": "user:pw@host:80"
+ },
+ {
+  "host": "http://user@:80",
+  "normalized": "http://user@:80",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "user@:80"
+ },
+ {
+  "host": ":80",
+  "normalized": "http://:80",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": ":80"
+ },
+ {
+  "host": "http://:80",
+  "normalized": "http://:80",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": ":80"
+ },
+ {
+  "host": "://x",
+  "normalized": "://x",
+  "problem": "The server address must start with http:// or https://",
+  "display": "x"
+ },
+ {
+  "host": "1.2.3.4",
+  "normalized": "http://1.2.3.4",
+  "problem": null,
+  "display": "1.2.3.4"
+ },
+ {
+  "host": "1.2.3.4:25461",
+  "normalized": "http://1.2.3.4:25461",
+  "problem": null,
+  "display": "1.2.3.4:25461"
+ },
+ {
+  "host": "localhost",
+  "normalized": "http://localhost",
+  "problem": null,
+  "display": "localhost"
+ },
+ {
+  "host": "a.b",
+  "normalized": "http://a.b",
+  "problem": null,
+  "display": "a.b"
+ },
+ {
+  "host": "http://[1.2.3.4]",
+  "normalized": "http://[1.2.3.4]",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "[1.2.3.4]"
+ },
+ {
+  "host": "http://[v1.x]",
+  "normalized": "http://[v1.x]",
+  "problem": null,
+  "display": "[v1.x]"
+ },
+ {
+  "host": "http://[vz.x]",
+  "normalized": "http://[vz.x]",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "[vz.x]"
+ },
+ {
+  "host": "http://x[::1]",
+  "normalized": "http://x[::1]",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x[::1]"
+ },
+ {
+  "host": "http://[::1]:",
+  "normalized": "http://[::1]:",
+  "problem": null,
+  "display": "[::1]:"
+ },
+ {
+  "host": "http://[::1]:80",
+  "normalized": "http://[::1]:80",
+  "problem": null,
+  "display": "[::1]:80"
+ },
+ {
+  "host": "http://[::1]:99999",
+  "normalized": "http://[::1]:99999",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "[::1]:99999"
+ },
+ {
+  "host": "http://]x",
+  "normalized": "http://]x",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "]x"
+ },
+ {
+  "host": "http://u@[::1]:80",
+  "normalized": "http://u@[::1]:80",
+  "problem": null,
+  "display": "u@[::1]:80"
+ },
+ {
+  "host": "http://a.b.",
+  "normalized": "http://a.b.",
+  "problem": null,
+  "display": "a.b."
+ },
+ {
+  "host": "http://é.example",
+  "normalized": "http://é.example",
+  "problem": null,
+  "display": "é.example"
+ },
+ {
+  "host": "x:80:90",
+  "normalized": "http://x:80:90",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x:80:90"
+ },
+ {
+  "host": "http://x:80:90",
+  "normalized": "http://x:80:90",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "x:80:90"
+ },
+ {
+  "host": "h\tt\ntp://x",
+  "normalized": "h\tt\ntp://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http\\x",
+  "normalized": "http://http\\x",
+  "problem": null,
+  "display": "http\\x"
+ },
+ {
+  "host": "c:\\x",
+  "normalized": "http://c:\\x",
+  "problem": "The port in the server address isn't a valid number.",
+  "display": "c:\\x"
+ },
+ {
+  "host": "mailto:a@b",
+  "normalized": "http://mailto:a@b",
+  "problem": null,
+  "display": "mailto:a@b"
+ },
+ {
+  "host": "123:456",
+  "normalized": "http://123:456",
+  "problem": null,
+  "display": "123:456"
+ },
+ {
+  "host": "a+b://x",
+  "normalized": "a+b://x",
+  "problem": "The server address must start with http:// or https://",
+  "display": "x"
+ },
+ {
+  "host": "a_b://x",
+  "normalized": "a_b://x",
+  "problem": "The server address must start with http:// or https://",
+  "display": "x"
+ },
+ {
+  "host": "-x://y",
+  "normalized": "-x://y",
+  "problem": "The server address must start with http:// or https://",
+  "display": "y"
+ },
+ {
+  "host": "http://x/player_api.php/get.php",
+  "normalized": "http://x",
+  "problem": null,
+  "display": "x"
+ },
+ {
+  "host": "http://x:8080/live",
+  "normalized": "http://x:8080/live",
+  "problem": null,
+  "display": "x:8080/live"
+ },
+ {
+  "host": "http:///x",
+  "normalized": "http:///x",
+  "problem": "That doesn't look like a server address — e.g. http://panel.example.com:8080",
+  "display": "x"
+ }
+]

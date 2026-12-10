@@ -1,0 +1,54 @@
+{
+ "scenario": "a legacy account becomes a profile",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n\r\n[xtream]\r\nhost = \"@@PANEL@@\"\r\nusername = \"good\"\r\npassword = \"pw\"\r\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [],
+  "result": {
+   "user_info": {
+    "username": "u",
+    "auth": 1,
+    "status": "Active",
+    "exp_date": "1900000000",
+    "max_connections": "1",
+    "active_cons": "0"
+   },
+   "splash": {
+    "title": "Connecting to @@BARE@@",
+    "host": "@@BARE@@",
+    "status": "Signing in…",
+    "shown": true
+   }
+  },
+  "window": {
+   "built": 1,
+   "client": [
+    "@@PANEL@@",
+    "good"
+   ],
+   "closed": false,
+   "adopted": null
+  },
+  "disk": {
+   "profiles": [
+    [
+     "@@BARE@@",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ]
+   ],
+   "active": "@@BARE@@",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {
+    "@@BARE@@": []
+   }
+  }
+ }
+}

@@ -1,0 +1,17 @@
+{
+    "events": [
+        {
+            "event": "reconnecting:1",
+            "t": 2.113
+        },
+        {
+            "event": "started",
+            "t": 2.683
+        },
+        {
+            "event": "recovered",
+            "t": 5.012
+        }
+    ],
+    "last_error": ""
+}

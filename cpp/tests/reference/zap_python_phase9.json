@@ -1,0 +1,19 @@
+{
+ "source": "player_checks.py zap, Phase 9 final round (2026-11-11), Python side: tools/perf/live_zap.py --local --modes current --rounds 3 --dwell 5",
+ "rounds": [
+  {
+   "round": 1,
+   "first_frame_median_ms": 627.9,
+   "moving_median_ms": 705.7,
+   "failed": 0,
+   "zaps": 12
+  },
+  {
+   "round": 2,
+   "first_frame_median_ms": 631.3,
+   "moving_median_ms": 624.5,
+   "failed": 0,
+   "zaps": 12
+  }
+ ]
+}

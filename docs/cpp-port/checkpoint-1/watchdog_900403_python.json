@@ -1,0 +1,1 @@
+{"events": [{"t": 2.096, "event": "reconnecting:1"}, {"t": 8.038, "event": "reconnecting:2"}, {"t": 15.035, "event": "stream_unhealthy"}, {"t": 15.035, "event": "failed"}], "last_error": "The server refused the connection. Your account may be in use on another device, or the subscription may have expired."}

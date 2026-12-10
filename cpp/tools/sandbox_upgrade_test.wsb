@@ -1,0 +1,21 @@
+<!-- Windows Sandbox config for sandbox_upgrade_test.ps1. Set the two HostFolder paths to your
+     checkout first. Put IPTVPlayer-Setup-2.0.0.exe and IPTVPlayer-Setup-3.0.0.exe in the "in" folder
+     first, and read out\result.txt afterwards. -->
+<Configuration>
+  <Networking>Disable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\path\to\Iptv-player\cpp\dist\sandbox\in</HostFolder>
+      <SandboxFolder>C:\in</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\path\to\Iptv-player\cpp\dist\sandbox\out</HostFolder>
+      <SandboxFolder>C:\out</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell -NoProfile -ExecutionPolicy Bypass -File C:\in\sandbox_upgrade_test.ps1</Command>
+  </LogonCommand>
+</Configuration>

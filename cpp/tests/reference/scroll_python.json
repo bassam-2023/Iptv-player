@@ -1,0 +1,359 @@
+{
+ "what": "The Python app scroll_bench.py numbers, every scroll scene and animation scroll_gate.py --pages gates, from the rounds the port was last compared in. scroll_gate.py takes the lowest of them as the floor.",
+ "rounds": [
+  {
+   "source": "docs/cpp-port/phase-7/scroll_rounds.json",
+   "round": 1,
+   "python": {
+    "home": {
+     "fps": 210.2
+    },
+    "rail": {
+     "fps": 359.3
+    },
+    "favorites": {
+     "fps": 327.5
+    },
+    "search": {
+     "fps": 359.0
+    },
+    "guide_cold": {
+     "fps": 332.2
+    },
+    "guide_warm": {
+     "fps": 356.8
+    },
+    "fold_home": {
+     "pct_of_ideal": 98.7,
+     "frames_per_run": 66.1
+    },
+    "fold_guide": {
+     "pct_of_ideal": 98.0,
+     "frames_per_run": 65.7
+    },
+    "fold_settings": {
+     "pct_of_ideal": 96.7,
+     "frames_per_run": 64.8
+    },
+    "fold_grid": {
+     "pct_of_ideal": 98.5,
+     "frames_per_run": 66
+    },
+    "fold_live": {
+     "pct_of_ideal": 30.3,
+     "frames_per_run": 20.3
+    },
+    "pill": {
+     "pct_of_ideal": 99.8,
+     "frames_per_run": 44.9
+    },
+    "brand": {
+     "pct_of_ideal": 101.5,
+     "frames_per_run": 68
+    },
+    "crossfade": {
+     "pct_of_ideal": 101.9,
+     "frames_per_run": 44.8
+    },
+    "nav": {
+     "frames_per_run": 54.8
+    }
+   }
+  },
+  {
+   "source": "docs/cpp-port/phase-7/scroll_rounds.json",
+   "round": 2,
+   "python": {
+    "home": {
+     "fps": 210.3
+    },
+    "rail": {
+     "fps": 359.5
+    },
+    "favorites": {
+     "fps": 329.8
+    },
+    "search": {
+     "fps": 359.1
+    },
+    "guide_cold": {
+     "fps": 326.3
+    },
+    "guide_warm": {
+     "fps": 357.2
+    },
+    "fold_home": {
+     "pct_of_ideal": 98.1,
+     "frames_per_run": 65.8
+    },
+    "fold_guide": {
+     "pct_of_ideal": 97.7,
+     "frames_per_run": 65.4
+    },
+    "fold_settings": {
+     "pct_of_ideal": 98.7,
+     "frames_per_run": 66.1
+    },
+    "fold_grid": {
+     "pct_of_ideal": 96.5,
+     "frames_per_run": 64.7
+    },
+    "fold_live": {
+     "pct_of_ideal": 30.5,
+     "frames_per_run": 20.4
+    },
+    "pill": {
+     "pct_of_ideal": 100.0,
+     "frames_per_run": 45
+    },
+    "brand": {
+     "pct_of_ideal": 101.4,
+     "frames_per_run": 67.9
+    },
+    "crossfade": {
+     "pct_of_ideal": 101.9,
+     "frames_per_run": 44.8
+    },
+    "nav": {
+     "frames_per_run": 54.8
+    }
+   }
+  },
+  {
+   "source": "docs/cpp-port/phase-7/scroll_rounds.json",
+   "round": 3,
+   "python": {
+    "home": {
+     "fps": 211.2
+    },
+    "rail": {
+     "fps": 359.3
+    },
+    "favorites": {
+     "fps": 330.0
+    },
+    "search": {
+     "fps": 359.1
+    },
+    "guide_cold": {
+     "fps": 327.1
+    },
+    "guide_warm": {
+     "fps": 349.7
+    },
+    "fold_home": {
+     "pct_of_ideal": 98.3,
+     "frames_per_run": 65.9
+    },
+    "fold_guide": {
+     "pct_of_ideal": 98.3,
+     "frames_per_run": 65.9
+    },
+    "fold_settings": {
+     "pct_of_ideal": 97.0,
+     "frames_per_run": 65
+    },
+    "fold_grid": {
+     "pct_of_ideal": 98.5,
+     "frames_per_run": 66
+    },
+    "fold_live": {
+     "pct_of_ideal": 30.3,
+     "frames_per_run": 20.3
+    },
+    "pill": {
+     "pct_of_ideal": 99.8,
+     "frames_per_run": 44.9
+    },
+    "brand": {
+     "pct_of_ideal": 101.5,
+     "frames_per_run": 68
+    },
+    "crossfade": {
+     "pct_of_ideal": 102.5,
+     "frames_per_run": 45.1
+    },
+    "nav": {
+     "frames_per_run": 52.8
+    }
+   }
+  },
+  {
+   "source": "Phase 9 final run of scroll_gate.py 3 --app --pages (2026-11-12, build/scroll_gate/rounds.json, not committed before)",
+   "round": 1,
+   "python": {
+    "home": {
+     "fps": 209.8
+    },
+    "rail": {
+     "fps": 358.3
+    },
+    "favorites": {
+     "fps": 325.8
+    },
+    "search": {
+     "fps": 358.8
+    },
+    "guide_cold": {
+     "fps": 338.7
+    },
+    "guide_warm": {
+     "fps": 355.9
+    },
+    "fold_home": {
+     "pct_of_ideal": 96.8,
+     "frames_per_run": 64.9
+    },
+    "fold_guide": {
+     "pct_of_ideal": 97.7,
+     "frames_per_run": 65.4
+    },
+    "fold_settings": {
+     "pct_of_ideal": 94.4,
+     "frames_per_run": 63.2
+    },
+    "fold_grid": {
+     "pct_of_ideal": 95.0,
+     "frames_per_run": 63.7
+    },
+    "fold_live": {
+     "pct_of_ideal": 26.5,
+     "frames_per_run": 17.8
+    },
+    "pill": {
+     "pct_of_ideal": 99.8,
+     "frames_per_run": 44.9
+    },
+    "brand": {
+     "pct_of_ideal": 101.5,
+     "frames_per_run": 68
+    },
+    "crossfade": {
+     "pct_of_ideal": 102.3,
+     "frames_per_run": 45
+    },
+    "nav": {
+     "frames_per_run": 51.6
+    }
+   }
+  },
+  {
+   "source": "Phase 9 final run of scroll_gate.py 3 --app --pages (2026-11-12, build/scroll_gate/rounds.json, not committed before)",
+   "round": 2,
+   "python": {
+    "home": {
+     "fps": 210.4
+    },
+    "rail": {
+     "fps": 359.3
+    },
+    "favorites": {
+     "fps": 325.7
+    },
+    "search": {
+     "fps": 359.1
+    },
+    "guide_cold": {
+     "fps": 339.5
+    },
+    "guide_warm": {
+     "fps": 357.5
+    },
+    "fold_home": {
+     "pct_of_ideal": 98.1,
+     "frames_per_run": 65.8
+    },
+    "fold_guide": {
+     "pct_of_ideal": 96.8,
+     "frames_per_run": 64.9
+    },
+    "fold_settings": {
+     "pct_of_ideal": 98.0,
+     "frames_per_run": 65.7
+    },
+    "fold_grid": {
+     "pct_of_ideal": 97.3,
+     "frames_per_run": 65.2
+    },
+    "fold_live": {
+     "pct_of_ideal": 30.0,
+     "frames_per_run": 20.1
+    },
+    "pill": {
+     "pct_of_ideal": 100.0,
+     "frames_per_run": 45
+    },
+    "brand": {
+     "pct_of_ideal": 101.4,
+     "frames_per_run": 67.9
+    },
+    "crossfade": {
+     "pct_of_ideal": 102.3,
+     "frames_per_run": 45
+    },
+    "nav": {
+     "frames_per_run": 53.8
+    }
+   }
+  },
+  {
+   "source": "Phase 9 final run of scroll_gate.py 3 --app --pages (2026-11-12, build/scroll_gate/rounds.json, not committed before)",
+   "round": 3,
+   "python": {
+    "home": {
+     "fps": 210.9
+    },
+    "rail": {
+     "fps": 359.4
+    },
+    "favorites": {
+     "fps": 329.0
+    },
+    "search": {
+     "fps": 359.2
+    },
+    "guide_cold": {
+     "fps": 339.7
+    },
+    "guide_warm": {
+     "fps": 357.0
+    },
+    "fold_home": {
+     "pct_of_ideal": 96.1,
+     "frames_per_run": 64.4
+    },
+    "fold_guide": {
+     "pct_of_ideal": 96.0,
+     "frames_per_run": 64.3
+    },
+    "fold_settings": {
+     "pct_of_ideal": 98.5,
+     "frames_per_run": 66
+    },
+    "fold_grid": {
+     "pct_of_ideal": 98.7,
+     "frames_per_run": 66.1
+    },
+    "fold_live": {
+     "pct_of_ideal": 28.2,
+     "frames_per_run": 18.9
+    },
+    "pill": {
+     "pct_of_ideal": 99.8,
+     "frames_per_run": 44.9
+    },
+    "brand": {
+     "pct_of_ideal": 101.4,
+     "frames_per_run": 67.9
+    },
+    "crossfade": {
+     "pct_of_ideal": 102.7,
+     "frames_per_run": 45.2
+    },
+    "nav": {
+     "frames_per_run": 53.5
+    }
+   }
+  }
+ ]
+}

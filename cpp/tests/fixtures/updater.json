@@ -1,0 +1,1589 @@
+{
+ "is_newer": [
+  [
+   "1.1.0",
+   "1.0.0",
+   true
+  ],
+  [
+   "1.0.0",
+   "1.1.0",
+   false
+  ],
+  [
+   "1.0.0",
+   "1.0.0",
+   false
+  ],
+  [
+   "v2",
+   "1.9.9",
+   true
+  ],
+  [
+   "1.0",
+   "1.0.0",
+   false
+  ],
+  [
+   "1.0.1",
+   "1.0",
+   true
+  ],
+  [
+   "1.10",
+   "1.9",
+   true
+  ],
+  [
+   "1.2.3.4",
+   "1.2.3",
+   true
+  ],
+  [
+   "1.2.3.4.5",
+   "1.2.3.4",
+   false
+  ],
+  [
+   "1.2.3.4.6",
+   "1.2.3.4.5",
+   false
+  ],
+  [
+   "",
+   "",
+   false
+  ],
+  [
+   "",
+   "0",
+   false
+  ],
+  [
+   "x",
+   "0.0.1",
+   false
+  ],
+  [
+   "0.0.1",
+   "x",
+   true
+  ],
+  [
+   "release-4",
+   "3.9",
+   true
+  ],
+  [
+   "2.0.0-beta1",
+   "2.0.0",
+   true
+  ],
+  [
+   "2.0.0",
+   "2.0.0-beta1",
+   false
+  ],
+  [
+   "10",
+   "9",
+   true
+  ],
+  [
+   "010",
+   "9",
+   true
+  ],
+  [
+   "٣",
+   "2",
+   true
+  ],
+  [
+   "2",
+   "٣",
+   false
+  ],
+  [
+   "99999999999999999999",
+   "99999999999999999998",
+   true
+  ],
+  [
+   "3.0.0",
+   "3.0.0.0",
+   false
+  ],
+  [
+   "3.0.0.1",
+   "3.0.0",
+   true
+  ],
+  [
+   "V3.1",
+   "3.0",
+   true
+  ]
+ ],
+ "trusted": [
+  {
+   "url": "https://github.com/a/b",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://GitHub.com/a",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "HTTPS://github.com/a",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "http://github.com/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://objects.githubusercontent.com/x",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://release-assets.githubusercontent.com/x",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://githubusercontent.com/x",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://x.github.com/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://github.com.evil.example/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://evil.example/github.com",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://github.com@evil.example/",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://evil.example@github.com/",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://github.com:443/a",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://github.com:8443/a",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "github.com/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "ftp://github.com/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https:///a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://evil.githubusercontent.com.example/",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://github.com./a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://[::1]/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://127.0.0.1/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "http://127.0.0.1/a",
+   "python": false,
+   "stricter": false
+  },
+  {
+   "url": "https://GITHUB.COM/a?b#c",
+   "python": true,
+   "stricter": false
+  },
+  {
+   "url": "https://evil.example\\@github.com/",
+   "python": true,
+   "stricter": true
+  },
+  {
+   "url": "https://github.com/a b",
+   "python": true,
+   "stricter": true
+  },
+  {
+   "url": "ht\ttps://github.com/a",
+   "python": true,
+   "stricter": true
+  },
+  {
+   "url": "https://github.com\n/a",
+   "python": true,
+   "stricter": true
+  }
+ ],
+ "pick": [
+  {
+   "assets": [],
+   "picked": ""
+  },
+  {
+   "assets": [
+    {
+     "name": "a.zip"
+    }
+   ],
+   "picked": ""
+  },
+  {
+   "assets": [
+    {
+     "name": "a.exe"
+    }
+   ],
+   "picked": "a.exe"
+  },
+  {
+   "assets": [
+    {
+     "name": "IPTVPlayer-Setup-1.exe"
+    }
+   ],
+   "picked": "IPTVPlayer-Setup-1.exe"
+  },
+  {
+   "assets": [
+    {
+     "name": "a.exe"
+    },
+    {
+     "name": "IPTVPlayer-Setup-1.exe"
+    }
+   ],
+   "picked": "IPTVPlayer-Setup-1.exe"
+  },
+  {
+   "assets": [
+    {
+     "name": "iptvplayer-setup-1.EXE"
+    },
+    {
+     "name": "a.exe"
+    }
+   ],
+   "picked": "iptvplayer-setup-1.EXE"
+  },
+  {
+   "assets": [
+    {
+     "name": "b.EXE"
+    },
+    {
+     "name": "a.exe"
+    }
+   ],
+   "picked": "b.EXE"
+  },
+  {
+   "assets": [
+    {
+     "name": null
+    },
+    {
+     "name": 5
+    },
+    {
+     "name": "c.exe"
+    }
+   ],
+   "picked": "c.exe"
+  },
+  {
+   "assets": [
+    {
+     "name": "IPTVPlayer-Setup-1.exe.sha256"
+    },
+    {
+     "name": "d.exe"
+    }
+   ],
+   "picked": "d.exe"
+  }
+ ],
+ "digest_asset": [
+  {
+   "asset": {},
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": ""
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": null
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "asset": {
+    "digest": "SHA256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
+   },
+   "digest": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+  },
+  {
+   "asset": {
+    "digest": "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0"
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x"
+   },
+   "digest": null
+  },
+  {
+   "asset": {
+    "digest": 5
+   },
+   "digest": null
+  }
+ ],
+ "digest_text": [
+  {
+   "text": "",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  a.exe\n",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  A.EXE\r\n",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  b.exe\n",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  b.exe\nABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  a.exe\n",
+   "name": "a.exe",
+   "digest": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+  },
+  {
+   "text": "line one\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nline three",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "line one\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0  a.exe",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "notes\n\nSHA-256 (a.exe): aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nmore",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "a.exe\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb",
+   "name": "a.exe",
+   "digest": null
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a.exe",
+   "name": "a.exe",
+   "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u000ba.exe\fz",
+   "name": "z",
+   "digest": null
+  },
+  {
+   "text": "éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a.exe",
+   "name": "a.exe",
+   "digest": null
+  }
+ ],
+ "safe_filename": [
+  [
+   "",
+   "IPTVPlayer-Setup.exe"
+  ],
+  [
+   "a.exe",
+   "a.exe"
+  ],
+  [
+   "A.EXE",
+   "A.EXE"
+  ],
+  [
+   "a.zip",
+   "IPTVPlayer-Setup.exe"
+  ],
+  [
+   "a b.exe",
+   "a_b.exe"
+  ],
+  [
+   "../../evil.exe",
+   "evil.exe"
+  ],
+  [
+   "..\\..\\evil.exe",
+   "evil.exe"
+  ],
+  [
+   "C:\\x\\y.exe",
+   "y.exe"
+  ],
+  [
+   "C:y.exe",
+   "y.exe"
+  ],
+  [
+   "dir/",
+   "IPTVPlayer-Setup.exe"
+  ],
+  [
+   "é.exe",
+   "_.exe"
+  ],
+  [
+   "IPTVPlayer-Setup-1.2.3.exe",
+   "IPTVPlayer-Setup-1.2.3.exe"
+  ],
+  [
+   "a.exe.txt",
+   "IPTVPlayer-Setup.exe"
+  ],
+  [
+   "   .exe",
+   "_.exe"
+  ],
+  [
+   "a?b*c.exe",
+   "a_b_c.exe"
+  ],
+  [
+   ".exe",
+   ".exe"
+  ]
+ ],
+ "releases": [
+  {
+   "label": "older",
+   "release": {
+    "tag_name": "v2.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {}
+  },
+  {
+   "label": "equal",
+   "release": {
+    "tag_name": "3.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {}
+  },
+  {
+   "label": "same with zeros",
+   "release": {
+    "tag_name": "3.0.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {}
+  },
+  {
+   "label": "no tag",
+   "release": {
+    "body": "x"
+   },
+   "info": {}
+  },
+  {
+   "label": "null tag",
+   "release": {
+    "tag_name": null
+   },
+   "info": {}
+  },
+  {
+   "label": "empty",
+   "release": {},
+   "info": {}
+  },
+  {
+   "label": "newer, no assets",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "a number as the tag",
+   "release": {
+    "tag_name": 4
+   },
+   "info": {
+    "version": "4",
+    "notes": "",
+    "download_url": null,
+    "page_url": "https://github.com/bassam-2023/Iptv-player/releases/latest",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "zero as the tag",
+   "release": {
+    "tag_name": 0
+   },
+   "info": {}
+  },
+  {
+   "label": "no v",
+   "release": {
+    "tag_name": "9.1",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "9.1",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "capital V",
+   "release": {
+    "tag_name": "V9.1",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "9.1",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "vv",
+   "release": {
+    "tag_name": "vV9.1",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "9.1",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "dotted past three",
+   "release": {
+    "tag_name": "3.0.0.1",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "3.0.0.1",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "words",
+   "release": {
+    "tag_name": "release-4",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0"
+   },
+   "info": {
+    "version": "release-4",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "no page",
+   "release": {
+    "tag_name": "9"
+   },
+   "info": {
+    "version": "9",
+    "notes": "",
+    "download_url": null,
+    "page_url": "https://github.com/bassam-2023/Iptv-player/releases/latest",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "empty page",
+   "release": {
+    "tag_name": "9",
+    "html_url": ""
+   },
+   "info": {
+    "version": "9",
+    "notes": "",
+    "download_url": null,
+    "page_url": "https://github.com/bassam-2023/Iptv-player/releases/latest",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "null body",
+   "release": {
+    "tag_name": "9",
+    "body": null
+   },
+   "info": {
+    "version": "9",
+    "notes": "",
+    "download_url": null,
+    "page_url": "https://github.com/bassam-2023/Iptv-player/releases/latest",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "null assets",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": null
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "assets of junk",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     1,
+     "a",
+     null,
+     []
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "installer",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "installer and others",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "a.zip",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "old.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "untrusted host",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://evil.example/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "http",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "http://github.com/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "no url",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "null url",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": null
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "cdn url",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://objects.githubusercontent.com/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://objects.githubusercontent.com/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "a size",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": 1234
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": 1234,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size zero",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": 0
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size as text",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": "55"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": 55,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size as junk",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": "x"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size null",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": null
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size float",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": 12.9
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": 12,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size bool",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": true
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": 1,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "size list",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "size": [
+       1
+      ]
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "asset digest",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "bad asset digest",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "digest": "md5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "digest in the notes",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  IPTVPlayer-Setup-9.0.0.exe",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  IPTVPlayer-Setup-9.0.0.exe",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "asset digest wins",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  IPTVPlayer-Setup-9.0.0.exe",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  IPTVPlayer-Setup-9.0.0.exe",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "a lone digest in the notes",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "sums file",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "SHA256SUMS",
+      "browser_download_url": "https://github.com/s"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": "https://github.com/s"
+   }
+  },
+  {
+   "label": "sums.txt",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "sha256sums.txt",
+      "browser_download_url": "https://github.com/s"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": "https://github.com/s"
+   }
+  },
+  {
+   "label": "own sha file",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe.sha256",
+      "browser_download_url": "https://github.com/s"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": "https://github.com/s"
+   }
+  },
+  {
+   "label": "someone else's sha file",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "other.exe.sha256",
+      "browser_download_url": "https://github.com/s"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "untrusted sums then good",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "SHA256SUMS",
+      "browser_download_url": "https://evil.example/s"
+     },
+     {
+      "name": "sha256sums.txt",
+      "browser_download_url": "https://github.com/g"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": "https://github.com/g"
+   }
+  },
+  {
+   "label": "first of two sums",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "IPTVPlayer-Setup-9.0.0.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     },
+     {
+      "name": "SHA256SUMS",
+      "browser_download_url": "https://github.com/1"
+     },
+     {
+      "name": "sha256sums.txt",
+      "browser_download_url": "https://github.com/2"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "IPTVPlayer-Setup-9.0.0.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": "https://github.com/1"
+   }
+  },
+  {
+   "label": "no sums without an installer",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "SHA256SUMS",
+      "browser_download_url": "https://github.com/1"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": null,
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  },
+  {
+   "label": "an old exe",
+   "release": {
+    "tag_name": "v9.0.0",
+    "body": " Notes  \n",
+    "html_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "assets": [
+     {
+      "name": "old.exe",
+      "browser_download_url": "https://github.com/o/r/releases/download/v9/a.exe"
+     }
+    ]
+   },
+   "info": {
+    "version": "9.0.0",
+    "notes": "Notes",
+    "download_url": "https://github.com/o/r/releases/download/v9/a.exe",
+    "page_url": "https://github.com/o/r/releases/tag/v9.0.0",
+    "asset_name": "old.exe",
+    "size": null,
+    "sha256": null,
+    "checksum_url": null
+   }
+  }
+ ]
+}

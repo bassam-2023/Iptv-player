@@ -1,0 +1,117 @@
+{
+ "scenario": "first run, a host with no scheme",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "fill",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "",
+      "user": "",
+      "pass": ""
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   },
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "@@BARE@@",
+      "user": "good",
+      "pass": "pw"
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": {
+   "user_info": {
+    "username": "u",
+    "auth": 1,
+    "status": "Active",
+    "exp_date": "1900000000",
+    "max_connections": "1",
+    "active_cons": "0"
+   },
+   "splash": {
+    "title": "Connecting to @@BARE@@",
+    "host": "@@BARE@@",
+    "status": "Signing in…",
+    "shown": true
+   }
+  },
+  "window": {
+   "built": 1,
+   "client": [
+    "@@PANEL@@",
+    "good"
+   ],
+   "closed": false,
+   "adopted": null
+  },
+  "disk": {
+   "profiles": [
+    [
+     "@@BARE@@",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ]
+   ],
+   "active": "@@BARE@@",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {
+    "@@BARE@@": []
+   }
+  }
+ }
+}

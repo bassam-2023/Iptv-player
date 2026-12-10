@@ -1,0 +1,53 @@
+fade_home_to_favorites_25.png      identical
+fade_home_to_favorites_50.png      identical
+fade_home_to_favorites_75.png      identical
+favorites_scrolled.png                   12 px differ  in (502, 856, 1742, 1000)  worst channel difference 1
+favorites_top.png                  identical
+guide_after_a_tick.png             identical
+guide_row_hovered.png              identical
+guide_scrolled.png                 identical
+guide_scrolled_back.png            identical
+guide_top.png                      identical
+home_folded.png                    identical
+home_scrolled.png                  identical
+home_scrolled_back_a_notch.png     identical
+home_top.png                       identical
+home_unfolded.png                  identical
+home_unfolded_again.png            identical
+home_width_100.png                 identical
+home_width_147.png                 identical
+home_width_200.png                 identical
+live_categories.png                identical
+live_channels.png                  identical
+live_channels_scrolled.png         identical
+mid_fold_guide_100.png             identical
+mid_fold_guide_147.png             identical
+mid_fold_guide_200.png             identical
+mid_fold_guide_landed.png          identical
+mid_fold_home_100.png              identical
+mid_fold_home_147.png              identical
+mid_fold_home_200.png              identical
+mid_fold_home_landed.png           identical
+mid_unfold_guide_100.png           identical
+mid_unfold_guide_147.png           identical
+mid_unfold_guide_200.png           identical
+mid_unfold_guide_landed.png        identical
+mid_unfold_home_100.png            identical
+mid_unfold_home_147.png            identical
+mid_unfold_home_200.png            identical
+mid_unfold_home_landed.png         identical
+nav_favorites.png                  identical
+nav_home.png                       identical
+nav_settings.png                   identical
+rail_end.png                       identical
+rail_moved_then_page_scrolled.png        10 px differ  in (274, 939, 517, 940)  worst channel difference 2
+rail_paddles.png                   identical
+rail_paged.png                     identical
+rail_wheel.png                     identical
+rail_wheel_back.png                identical
+search_empty.png                   identical
+search_results.png                 identical
+search_scrolled.png                identical
+settings.png                       identical
+
+51 states, 2 differ

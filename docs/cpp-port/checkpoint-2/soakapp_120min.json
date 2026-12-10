@@ -1,0 +1,1686 @@
+{
+    "samples": [
+        {
+            "gdi": 18,
+            "handles": 1384,
+            "private_mb": 799.00390625,
+            "t_s": 30.01,
+            "user": 71
+        },
+        {
+            "gdi": 18,
+            "handles": 1376,
+            "private_mb": 802.88671875,
+            "t_s": 60.021,
+            "user": 67
+        },
+        {
+            "gdi": 18,
+            "handles": 1380,
+            "private_mb": 802.390625,
+            "t_s": 90.015,
+            "user": 67
+        },
+        {
+            "gdi": 18,
+            "handles": 1380,
+            "private_mb": 807.09375,
+            "t_s": 120.015,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1368,
+            "private_mb": 794.796875,
+            "t_s": 150.021,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1372,
+            "private_mb": 798.3984375,
+            "t_s": 180.021,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1376,
+            "private_mb": 798.4921875,
+            "t_s": 210.019,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1375,
+            "private_mb": 799.58203125,
+            "t_s": 240.016,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1379,
+            "private_mb": 804.0625,
+            "t_s": 270.012,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1385,
+            "private_mb": 798.01953125,
+            "t_s": 300.013,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1389,
+            "private_mb": 796.91015625,
+            "t_s": 330.024,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1414,
+            "private_mb": 797.31640625,
+            "t_s": 360.014,
+            "user": 71
+        },
+        {
+            "gdi": 18,
+            "handles": 1418,
+            "private_mb": 800.26953125,
+            "t_s": 390.014,
+            "user": 71
+        },
+        {
+            "gdi": 18,
+            "handles": 1401,
+            "private_mb": 804.32421875,
+            "t_s": 420.038,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1405,
+            "private_mb": 804.32421875,
+            "t_s": 450.04,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1403,
+            "private_mb": 804.3359375,
+            "t_s": 480.032,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1407,
+            "private_mb": 799.6328125,
+            "t_s": 510.028,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1411,
+            "private_mb": 803.52734375,
+            "t_s": 540.028,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1415,
+            "private_mb": 803.5625,
+            "t_s": 570.037,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1419,
+            "private_mb": 805.21484375,
+            "t_s": 600.031,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1425,
+            "private_mb": 804.75,
+            "t_s": 630.027,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 1444,
+            "private_mb": 806.140625,
+            "t_s": 660.036,
+            "user": 69
+        },
+        {
+            "gdi": 18,
+            "handles": 1448,
+            "private_mb": 806.26171875,
+            "t_s": 690.036,
+            "user": 69
+        },
+        {
+            "gdi": 18,
+            "handles": 1442,
+            "private_mb": 806.72265625,
+            "t_s": 720.031,
+            "user": 65
+        },
+        {
+            "gdi": 18,
+            "handles": 1440,
+            "private_mb": 781.328125,
+            "t_s": 750.028,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1444,
+            "private_mb": 781.4375,
+            "t_s": 780.03,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1448,
+            "private_mb": 781.55859375,
+            "t_s": 810.032,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1452,
+            "private_mb": 781.546875,
+            "t_s": 840.033,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1456,
+            "private_mb": 781.5625,
+            "t_s": 870.029,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1455,
+            "private_mb": 781.59375,
+            "t_s": 900.04,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1459,
+            "private_mb": 781.5859375,
+            "t_s": 930.037,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1480,
+            "private_mb": 781.91015625,
+            "t_s": 960.034,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1474,
+            "private_mb": 782.125,
+            "t_s": 990.03,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1488,
+            "private_mb": 782.08984375,
+            "t_s": 1020.03,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1482,
+            "private_mb": 782.41796875,
+            "t_s": 1050.032,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1484,
+            "private_mb": 782.375,
+            "t_s": 1080.032,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1488,
+            "private_mb": 781.7578125,
+            "t_s": 1110.028,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1492,
+            "private_mb": 782.8046875,
+            "t_s": 1140.04,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1496,
+            "private_mb": 782.16796875,
+            "t_s": 1170.037,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1500,
+            "private_mb": 782.25390625,
+            "t_s": 1200.028,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1504,
+            "private_mb": 782.2578125,
+            "t_s": 1230.029,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1520,
+            "private_mb": 783.171875,
+            "t_s": 1260.035,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1519,
+            "private_mb": 783.07421875,
+            "t_s": 1290.034,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1530,
+            "private_mb": 782.3203125,
+            "t_s": 1320.029,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1519,
+            "private_mb": 782.3984375,
+            "t_s": 1350.029,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1523,
+            "private_mb": 783.2734375,
+            "t_s": 1380.035,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1523,
+            "private_mb": 783.21875,
+            "t_s": 1410.029,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1527,
+            "private_mb": 783.203125,
+            "t_s": 1440.031,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1531,
+            "private_mb": 784.08984375,
+            "t_s": 1470.032,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1535,
+            "private_mb": 784.08984375,
+            "t_s": 1500.033,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1539,
+            "private_mb": 784.09375,
+            "t_s": 1530.033,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1560,
+            "private_mb": 784.3984375,
+            "t_s": 1560.031,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1564,
+            "private_mb": 784.421875,
+            "t_s": 1590.039,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1568,
+            "private_mb": 784.53125,
+            "t_s": 1620.033,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1562,
+            "private_mb": 784.34765625,
+            "t_s": 1650.035,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1566,
+            "private_mb": 784.3515625,
+            "t_s": 1680.032,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1570,
+            "private_mb": 784.71875,
+            "t_s": 1710.037,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1574,
+            "private_mb": 784.8515625,
+            "t_s": 1740.034,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1576,
+            "private_mb": 784.5,
+            "t_s": 1770.028,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1580,
+            "private_mb": 784.50390625,
+            "t_s": 1800.03,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1584,
+            "private_mb": 785.375,
+            "t_s": 1830.035,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1600,
+            "private_mb": 776.9140625,
+            "t_s": 1860.034,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1606,
+            "private_mb": 785.62109375,
+            "t_s": 1890.027,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1610,
+            "private_mb": 785.5859375,
+            "t_s": 1920.028,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1602,
+            "private_mb": 785.2578125,
+            "t_s": 1950.03,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1601,
+            "private_mb": 785.15625,
+            "t_s": 1980.031,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1603,
+            "private_mb": 785.125,
+            "t_s": 2010.027,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1607,
+            "private_mb": 785.26171875,
+            "t_s": 2040.036,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1611,
+            "private_mb": 785.2734375,
+            "t_s": 2070.035,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1615,
+            "private_mb": 785.2890625,
+            "t_s": 2100.037,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1621,
+            "private_mb": 785.2890625,
+            "t_s": 2130.028,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1625,
+            "private_mb": 785.24609375,
+            "t_s": 2160.029,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1644,
+            "private_mb": 785.546875,
+            "t_s": 2190.037,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1648,
+            "private_mb": 785.2109375,
+            "t_s": 2220.031,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1652,
+            "private_mb": 785.47265625,
+            "t_s": 2250.033,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1646,
+            "private_mb": 785.31640625,
+            "t_s": 2280.044,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1645,
+            "private_mb": 784.89453125,
+            "t_s": 2310.044,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1649,
+            "private_mb": 785.62109375,
+            "t_s": 2340.052,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1651,
+            "private_mb": 786.46484375,
+            "t_s": 2370.044,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1655,
+            "private_mb": 786.4765625,
+            "t_s": 2400.044,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1659,
+            "private_mb": 776.8984375,
+            "t_s": 2430.044,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1663,
+            "private_mb": 785.546875,
+            "t_s": 2460.062,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1682,
+            "private_mb": 786.765625,
+            "t_s": 2490.06,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1688,
+            "private_mb": 786.7890625,
+            "t_s": 2520.064,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1692,
+            "private_mb": 786.796875,
+            "t_s": 2550.064,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1686,
+            "private_mb": 786.63671875,
+            "t_s": 2580.061,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1690,
+            "private_mb": 786.60546875,
+            "t_s": 2610.061,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1692,
+            "private_mb": 786.57421875,
+            "t_s": 2640.063,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1696,
+            "private_mb": 786.5859375,
+            "t_s": 2670.059,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1700,
+            "private_mb": 786.59375,
+            "t_s": 2700.064,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1704,
+            "private_mb": 776.24609375,
+            "t_s": 2730.064,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1708,
+            "private_mb": 786.59765625,
+            "t_s": 2760.064,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1709,
+            "private_mb": 786.51171875,
+            "t_s": 2790.063,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1728,
+            "private_mb": 786.7890625,
+            "t_s": 2820.064,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1722,
+            "private_mb": 786.609375,
+            "t_s": 2850.061,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1736,
+            "private_mb": 785.859375,
+            "t_s": 2880.061,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1730,
+            "private_mb": 785.15234375,
+            "t_s": 2910.063,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1729,
+            "private_mb": 785.05859375,
+            "t_s": 2940.061,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1731,
+            "private_mb": 785.390625,
+            "t_s": 2970.064,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1735,
+            "private_mb": 778.29296875,
+            "t_s": 3000.059,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1739,
+            "private_mb": 785.87109375,
+            "t_s": 3030.061,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1748,
+            "private_mb": 785.9921875,
+            "t_s": 3060.064,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1747,
+            "private_mb": 785.8828125,
+            "t_s": 3090.059,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1768,
+            "private_mb": 786.70703125,
+            "t_s": 3120.062,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1767,
+            "private_mb": 786.609375,
+            "t_s": 3150.064,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1778,
+            "private_mb": 786.890625,
+            "t_s": 3180.078,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1767,
+            "private_mb": 786.578125,
+            "t_s": 3210.084,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1771,
+            "private_mb": 786.5703125,
+            "t_s": 3240.077,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1775,
+            "private_mb": 786.703125,
+            "t_s": 3270.077,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1775,
+            "private_mb": 786.671875,
+            "t_s": 3300.084,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1779,
+            "private_mb": 786.64453125,
+            "t_s": 3330.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1783,
+            "private_mb": 786.64453125,
+            "t_s": 3360.08,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1787,
+            "private_mb": 786.6484375,
+            "t_s": 3390.083,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1806,
+            "private_mb": 786.44140625,
+            "t_s": 3420.084,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1812,
+            "private_mb": 786.97265625,
+            "t_s": 3450.082,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1816,
+            "private_mb": 786.97265625,
+            "t_s": 3480.077,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1810,
+            "private_mb": 786.796875,
+            "t_s": 3510.084,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1814,
+            "private_mb": 786.7890625,
+            "t_s": 3540.077,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1816,
+            "private_mb": 786.62890625,
+            "t_s": 3570.084,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1820,
+            "private_mb": 786.59765625,
+            "t_s": 3600.08,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1832,
+            "private_mb": 786.64453125,
+            "t_s": 3630.083,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1832,
+            "private_mb": 786.6015625,
+            "t_s": 3660.078,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1834,
+            "private_mb": 785.9453125,
+            "t_s": 3690.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1853,
+            "private_mb": 786.68359375,
+            "t_s": 3720.074,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1858,
+            "private_mb": 786.88671875,
+            "t_s": 3750.081,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1860,
+            "private_mb": 786.41796875,
+            "t_s": 3780.084,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1854,
+            "private_mb": 787.22265625,
+            "t_s": 3810.081,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1858,
+            "private_mb": 787.22265625,
+            "t_s": 3840.082,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1862,
+            "private_mb": 779.4609375,
+            "t_s": 3870.079,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1857,
+            "private_mb": 786.4296875,
+            "t_s": 3900.084,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1861,
+            "private_mb": 787.20703125,
+            "t_s": 3930.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1870,
+            "private_mb": 787.33984375,
+            "t_s": 3960.077,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1871,
+            "private_mb": 787.25390625,
+            "t_s": 3990.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1871,
+            "private_mb": 787.22265625,
+            "t_s": 4020.084,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1890,
+            "private_mb": 787.64453125,
+            "t_s": 4050.079,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1896,
+            "private_mb": 788.54296875,
+            "t_s": 4080.082,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1900,
+            "private_mb": 786.921875,
+            "t_s": 4110.079,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1894,
+            "private_mb": 787.078125,
+            "t_s": 4140.075,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1891,
+            "private_mb": 781.33984375,
+            "t_s": 4170.077,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1895,
+            "private_mb": 786.8203125,
+            "t_s": 4200.083,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1899,
+            "private_mb": 786.58984375,
+            "t_s": 4230.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1908,
+            "private_mb": 786.953125,
+            "t_s": 4260.08,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1907,
+            "private_mb": 786.3359375,
+            "t_s": 4290.075,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1911,
+            "private_mb": 787.21875,
+            "t_s": 4320.083,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1930,
+            "private_mb": 787.45703125,
+            "t_s": 4350.081,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1936,
+            "private_mb": 788.3984375,
+            "t_s": 4380.075,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1940,
+            "private_mb": 788.13671875,
+            "t_s": 4410.075,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1934,
+            "private_mb": 787.71875,
+            "t_s": 4440.077,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1938,
+            "private_mb": 781.4453125,
+            "t_s": 4470.081,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1940,
+            "private_mb": 787.25390625,
+            "t_s": 4500.084,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1944,
+            "private_mb": 787.765625,
+            "t_s": 4530.076,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1943,
+            "private_mb": 787.19921875,
+            "t_s": 4560.082,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1947,
+            "private_mb": 787.1171875,
+            "t_s": 4590.076,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1951,
+            "private_mb": 788.62109375,
+            "t_s": 4620.075,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1955,
+            "private_mb": 787.890625,
+            "t_s": 4650.075,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1976,
+            "private_mb": 788.703125,
+            "t_s": 4680.084,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1970,
+            "private_mb": 788.015625,
+            "t_s": 4710.078,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1984,
+            "private_mb": 787.7265625,
+            "t_s": 4740.081,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 1981,
+            "private_mb": 789.1328125,
+            "t_s": 4770.08,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 1975,
+            "private_mb": 787.59765625,
+            "t_s": 4800.082,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1984,
+            "private_mb": 788.2578125,
+            "t_s": 4830.079,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 1983,
+            "private_mb": 788.6640625,
+            "t_s": 4860.075,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1987,
+            "private_mb": 788.29296875,
+            "t_s": 4890.074,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1989,
+            "private_mb": 787.76171875,
+            "t_s": 4920.084,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 1995,
+            "private_mb": 788.296875,
+            "t_s": 4950.081,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2016,
+            "private_mb": 788.58203125,
+            "t_s": 4980.074,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2020,
+            "private_mb": 788.5859375,
+            "t_s": 5010.082,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2024,
+            "private_mb": 789.0859375,
+            "t_s": 5040.093,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2013,
+            "private_mb": 788.4375,
+            "t_s": 5070.104,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2022,
+            "private_mb": 779.90625,
+            "t_s": 5100.103,
+            "user": 63
+        },
+        {
+            "gdi": 18,
+            "handles": 2021,
+            "private_mb": 788.33203125,
+            "t_s": 5130.102,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2028,
+            "private_mb": 788.28125,
+            "t_s": 5160.097,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2037,
+            "private_mb": 788.90625,
+            "t_s": 5190.099,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2033,
+            "private_mb": 789.2265625,
+            "t_s": 5220.1,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2037,
+            "private_mb": 788.73828125,
+            "t_s": 5250.092,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2056,
+            "private_mb": 789.046875,
+            "t_s": 5280.093,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2060,
+            "private_mb": 789.0234375,
+            "t_s": 5310.096,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2064,
+            "private_mb": 789.41796875,
+            "t_s": 5340.093,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2061,
+            "private_mb": 789.30078125,
+            "t_s": 5370.094,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2065,
+            "private_mb": 783.74609375,
+            "t_s": 5400.095,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2066,
+            "private_mb": 790.34375,
+            "t_s": 5430.098,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2070,
+            "private_mb": 790.34375,
+            "t_s": 5460.09,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2079,
+            "private_mb": 791.27734375,
+            "t_s": 5490.092,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2071,
+            "private_mb": 791.0234375,
+            "t_s": 5520.093,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2075,
+            "private_mb": 791.02734375,
+            "t_s": 5550.092,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2094,
+            "private_mb": 791.33203125,
+            "t_s": 5580.094,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2100,
+            "private_mb": 791.41015625,
+            "t_s": 5610.094,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2104,
+            "private_mb": 791.40625,
+            "t_s": 5640.098,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2098,
+            "private_mb": 791.22265625,
+            "t_s": 5670.09,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2102,
+            "private_mb": 790.2578125,
+            "t_s": 5700.091,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2106,
+            "private_mb": 790.265625,
+            "t_s": 5730.092,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2105,
+            "private_mb": 790.17578125,
+            "t_s": 5760.102,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2109,
+            "private_mb": 790.17578125,
+            "t_s": 5790.114,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2123,
+            "private_mb": 790.37890625,
+            "t_s": 5820.112,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2120,
+            "private_mb": 791.125,
+            "t_s": 5850.107,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2119,
+            "private_mb": 791.01953125,
+            "t_s": 5880.109,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2140,
+            "private_mb": 791.34765625,
+            "t_s": 5910.107,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2144,
+            "private_mb": 791.35546875,
+            "t_s": 5940.11,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2148,
+            "private_mb": 791.3515625,
+            "t_s": 5970.113,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2152,
+            "private_mb": 791.3671875,
+            "t_s": 6000.114,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2146,
+            "private_mb": 791.16796875,
+            "t_s": 6030.115,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2145,
+            "private_mb": 791.06640625,
+            "t_s": 6060.116,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2149,
+            "private_mb": 791.0703125,
+            "t_s": 6090.107,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2161,
+            "private_mb": 791.18359375,
+            "t_s": 6120.109,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2160,
+            "private_mb": 791.58203125,
+            "t_s": 6150.111,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2164,
+            "private_mb": 791.5078125,
+            "t_s": 6180.111,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2180,
+            "private_mb": 790.4453125,
+            "t_s": 6210.112,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2184,
+            "private_mb": 790.4453125,
+            "t_s": 6240.113,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2183,
+            "private_mb": 790.640625,
+            "t_s": 6270.115,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2182,
+            "private_mb": 791.07421875,
+            "t_s": 6300.106,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2186,
+            "private_mb": 791.94140625,
+            "t_s": 6330.108,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2190,
+            "private_mb": 783.07421875,
+            "t_s": 6360.115,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2187,
+            "private_mb": 791.80859375,
+            "t_s": 6390.118,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2201,
+            "private_mb": 792.0078125,
+            "t_s": 6420.105,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2195,
+            "private_mb": 791.8515625,
+            "t_s": 6450.108,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2199,
+            "private_mb": 791.8203125,
+            "t_s": 6480.112,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2203,
+            "private_mb": 791.81640625,
+            "t_s": 6510.106,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2224,
+            "private_mb": 792.140625,
+            "t_s": 6540.107,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2218,
+            "private_mb": 791.95703125,
+            "t_s": 6570.115,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2232,
+            "private_mb": 792.13671875,
+            "t_s": 6600.108,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2236,
+            "private_mb": 792.1484375,
+            "t_s": 6630.11,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2235,
+            "private_mb": 792.06640625,
+            "t_s": 6660.115,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2229,
+            "private_mb": 781.91015625,
+            "t_s": 6690.108,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2241,
+            "private_mb": 791.0625,
+            "t_s": 6720.111,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2235,
+            "private_mb": 790.890625,
+            "t_s": 6750.113,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2241,
+            "private_mb": 790.96875,
+            "t_s": 6780.108,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2245,
+            "private_mb": 790.97265625,
+            "t_s": 6810.115,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2264,
+            "private_mb": 791.25390625,
+            "t_s": 6840.116,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2268,
+            "private_mb": 791.25390625,
+            "t_s": 6870.108,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2267,
+            "private_mb": 791.1640625,
+            "t_s": 6900.115,
+            "user": 66
+        },
+        {
+            "gdi": 18,
+            "handles": 2261,
+            "private_mb": 791.8671875,
+            "t_s": 6930.109,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2265,
+            "private_mb": 791.85546875,
+            "t_s": 6960.111,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2267,
+            "private_mb": 791.83203125,
+            "t_s": 6990.12,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2271,
+            "private_mb": 791.8359375,
+            "t_s": 7020.108,
+            "user": 61
+        },
+        {
+            "gdi": 18,
+            "handles": 2280,
+            "private_mb": 791.94140625,
+            "t_s": 7050.108,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2284,
+            "private_mb": 791.9375,
+            "t_s": 7080.116,
+            "user": 64
+        },
+        {
+            "gdi": 18,
+            "handles": 2283,
+            "private_mb": 791.84375,
+            "t_s": 7110.105,
+            "user": 62
+        },
+        {
+            "gdi": 18,
+            "handles": 2302,
+            "private_mb": 792.15625,
+            "t_s": 7140.108,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2308,
+            "private_mb": 792.1484375,
+            "t_s": 7170.107,
+            "user": 68
+        },
+        {
+            "gdi": 18,
+            "handles": 2307,
+            "private_mb": 792.0546875,
+            "t_s": 7200.012,
+            "user": 65
+        }
+    ],
+    "started": 480,
+    "switches": 239
+}

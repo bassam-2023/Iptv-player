@@ -1,0 +1,69 @@
+{
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = false\nvolume = 61\nmute = true\nhwdec = \"d3d11va\"\nstream_format = \"m3u8\"\n\n[state]\nactive_profile = \"Çafé \\\"quoted\\\"\"\nlast_category_id = \"665\"\nlast_stream_id = 2147483647\n\n[ui]\naccent = \"rose\"\n",
+  "IPTVPlayer/favorites.json": "{\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"category\": \"SPORTS\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": null,\n      \"id\": 163571,\n      \"kind\": \"live\",\n      \"name\": \"قناة \\\"1\\\"\\n\",\n      \"num\": 1\n    }\n  ]\n}\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"host\": \"http://h:80\",\n    \"name\": \"Çafé \\\"quoted\\\"\",\n    \"password\": \"@@DPAPI:cMOkIHNz@@\",\n    \"username\": \"üser\"\n  },\n  {\n    \"host\": \"https://i\",\n    \"name\": \"Second\",\n    \"password\": \"@@DPAPI:cDI=@@\",\n    \"username\": \"u2\"\n  }\n]\n",
+  "IPTVPlayer/recent.json": "{\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"category\": \"SPORTS\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": null,\n      \"id\": 163571,\n      \"kind\": \"live\",\n      \"name\": \"قناة \\\"1\\\"\\n\",\n      \"num\": 1,\n      \"watched_at\": 1793000000\n    }\n  ]\n}\n"
+ },
+ "view": {
+  "player": {
+   "low_latency": false,
+   "volume": 61,
+   "mute": true,
+   "hwdec": "d3d11va",
+   "stream_format": "m3u8"
+  },
+  "state": {
+   "last_category_id": "665",
+   "last_stream_id": 2147483647,
+   "active_profile": "Çafé \"quoted\""
+  },
+  "accent": "rose",
+  "schema": 1,
+  "profiles": [
+   {
+    "name": "Çafé \"quoted\"",
+    "host": "http://h:80",
+    "username": "7350626077098446c63774724d06ab40c330376385041254e9230e8f93f52f89",
+    "password": "93c77c9e7fe0bf2271586735cf765c0fc39fa43bb667a66f00ad91dadb03276d"
+   },
+   {
+    "name": "Second",
+    "host": "https://i",
+    "username": "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114",
+    "password": "3946ca64ff78d93ca61090a437cbb6b3d2ca0d488f5f9ccf3059608368b27693"
+   }
+  ],
+  "favorites": {
+   "Çafé \"quoted\"": [
+    {
+     "category": "SPORTS",
+     "category_id": "665",
+     "epg_id": null,
+     "icon": null,
+     "id": 163571,
+     "kind": "live",
+     "name": "قناة \"1\"\n",
+     "num": 1
+    }
+   ],
+   "Second": []
+  },
+  "recent": {
+   "Çafé \"quoted\"": [
+    {
+     "category": "SPORTS",
+     "category_id": "665",
+     "epg_id": null,
+     "icon": null,
+     "id": 163571,
+     "kind": "live",
+     "name": "قناة \"1\"\n",
+     "num": 1,
+     "watched_at": 1793000000
+    }
+   ],
+   "Second": []
+  }
+ }
+}

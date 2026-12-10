@@ -1,0 +1,19 @@
+{
+    "osd_busy_full_area_repaints_per_s": 0.3,
+    "osd_full_area_repaints_per_s": 0,
+    "osd_paint_events_per_s": {
+        "HomePage#HomePage": 15.8,
+        "MainWindow#": 15.8,
+        "MpvGlWidget#": 50,
+        "NowPlayingCard#NowPlayingCard": 15.8,
+        "QFrame#LiveChipRed": 15.8,
+        "QStackedWidget#": 15.8,
+        "QStackedWidget#LivePage": 15.8,
+        "QWidget#": 47.5,
+        "QWidget#Root": 15.8,
+        "VideoContainer#VideoSurface": 15.8,
+        "WatchColumn#WatchColumn": 15.8
+    },
+    "osd_visible": true,
+    "video_started": true
+}

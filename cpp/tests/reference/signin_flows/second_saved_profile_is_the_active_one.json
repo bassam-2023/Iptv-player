@@ -1,0 +1,62 @@
+{
+ "scenario": "second saved profile is the active one",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"Two\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"name\": \"One\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"wrong\",\n    \"password\": \"@@DPAPI:cHc=@@\"\n  },\n  {\n    \"name\": \"Two\",\n    \"host\": \"@@PANEL@@\",\n    \"username\": \"good\",\n    \"password\": \"@@DPAPI:cHc=@@\"\n  }\n]\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [],
+  "result": {
+   "user_info": {
+    "username": "u",
+    "auth": 1,
+    "status": "Active",
+    "exp_date": "1900000000",
+    "max_connections": "1",
+    "active_cons": "0"
+   },
+   "splash": {
+    "title": "Connecting to Two",
+    "host": "@@BARE@@",
+    "status": "Signing in…",
+    "shown": true
+   }
+  },
+  "window": {
+   "built": 1,
+   "client": [
+    "@@PANEL@@",
+    "good"
+   ],
+   "closed": false,
+   "adopted": null
+  },
+  "disk": {
+   "profiles": [
+    [
+     "One",
+     "@@PANEL@@",
+     "wrong",
+     "pw"
+    ],
+    [
+     "Two",
+     "@@PANEL@@",
+     "good",
+     "pw"
+    ]
+   ],
+   "active": "Two",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {
+    "One": [],
+    "Two": []
+   }
+  }
+ }
+}

@@ -1,0 +1,53 @@
+{
+ "scenario": "first run, Cancel",
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\n\n[player]\nlow_latency = true\nvolume = 100\nmute = false\nhwdec = \"auto\"\nstream_format = \"ts\"\n\n[state]\nactive_profile = \"\"\nlast_category_id = \"\"\nlast_stream_id = 0\n\n[ui]\naccent = \"violet\"\n"
+ },
+ "trace": {
+  "steps_left": 0,
+  "trace": [
+   {
+    "step": "click",
+    "state": {
+     "dialog": "profile",
+     "title": "Add your IPTV profile",
+     "head": "Add your IPTV profile",
+     "sub": "Enter your IPTV login to add this playlist.",
+     "status": "",
+     "status_shown": false,
+     "tone": "",
+     "invalid": [],
+     "focus": "name",
+     "selected": "",
+     "fields": {
+      "name": "",
+      "host": "",
+      "user": "",
+      "pass": ""
+     },
+     "echo": 2,
+     "enabled": {
+      "name": true,
+      "host": true,
+      "user": true,
+      "pass": true
+     },
+     "ok": "  Validate && save",
+     "ok_enabled": true,
+     "cancel_enabled": true
+    }
+   }
+  ],
+  "result": null,
+  "disk": {
+   "profiles": [],
+   "active": "",
+   "account": [
+    "",
+    "",
+    ""
+   ],
+   "favorites": {}
+  }
+ }
+}

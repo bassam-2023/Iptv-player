@@ -1,0 +1,139 @@
+{
+  "exe": "%USERPROFILE%\\Desktop\\iptv\\perf_out\\port_baseline\\dist\\IPTVPlayer\\IPTVPlayer.exe",
+  "provider": "local",
+  "runs": [
+    {
+      "main_start": 120.0,
+      "qt_app": 193.4,
+      "mpv_loaded": 235.8,
+      "mw_imported": 286.5,
+      "mw_built": 471.8,
+      "signed_in": 483.0,
+      "window_shown": 894.5,
+      "categories": 900.1,
+      "channels_listed": 1055.4,
+      "first_frame": 1624.1
+    },
+    {
+      "main_start": 118.8,
+      "qt_app": 191.5,
+      "mpv_loaded": 232.5,
+      "mw_imported": 282.9,
+      "mw_built": 467.2,
+      "signed_in": 478.4,
+      "window_shown": 884.2,
+      "categories": 889.6,
+      "channels_listed": 1045.1,
+      "first_frame": 1614.1
+    },
+    {
+      "main_start": 122.1,
+      "qt_app": 193.2,
+      "mpv_loaded": 234.7,
+      "mw_imported": 287.2,
+      "mw_built": 473.3,
+      "signed_in": 485.1,
+      "window_shown": 897.0,
+      "categories": 902.8,
+      "channels_listed": 1058.1,
+      "first_frame": 1625.0
+    },
+    {
+      "main_start": 118.4,
+      "qt_app": 190.7,
+      "mpv_loaded": 232.3,
+      "mw_imported": 283.1,
+      "mw_built": 471.4,
+      "signed_in": 482.6,
+      "window_shown": 893.9,
+      "categories": 899.1,
+      "channels_listed": 1054.3,
+      "first_frame": 1619.8
+    },
+    {
+      "main_start": 128.0,
+      "qt_app": 203.0,
+      "mpv_loaded": 246.0,
+      "mw_imported": 298.4,
+      "mw_built": 491.3,
+      "signed_in": 502.2,
+      "window_shown": 924.7,
+      "categories": 930.8,
+      "channels_listed": 1086.9,
+      "first_frame": 1659.4
+    },
+    {
+      "main_start": 118.1,
+      "qt_app": 190.7,
+      "mpv_loaded": 231.7,
+      "mw_imported": 283.0,
+      "mw_built": 470.9,
+      "signed_in": 482.4,
+      "window_shown": 890.1,
+      "categories": 895.9,
+      "channels_listed": 1051.5,
+      "first_frame": 1391.8
+    },
+    {
+      "main_start": 117.8,
+      "qt_app": 190.0,
+      "mpv_loaded": 233.3,
+      "mw_imported": 285.0,
+      "mw_built": 473.8,
+      "signed_in": 485.2,
+      "window_shown": 918.0,
+      "categories": 924.2,
+      "channels_listed": 1079.8,
+      "first_frame": 1652.4
+    },
+    {
+      "main_start": 118.9,
+      "qt_app": 191.6,
+      "mpv_loaded": 233.3,
+      "mw_imported": 283.7,
+      "mw_built": 469.6,
+      "signed_in": 481.1,
+      "window_shown": 896.1,
+      "categories": 901.4,
+      "channels_listed": 1057.0,
+      "first_frame": 1630.4
+    },
+    {
+      "main_start": 119.0,
+      "qt_app": 192.3,
+      "mpv_loaded": 235.2,
+      "mw_imported": 288.6,
+      "mw_built": 475.3,
+      "signed_in": 487.1,
+      "window_shown": 891.3,
+      "categories": 896.7,
+      "channels_listed": 1061.7,
+      "first_frame": 1621.3
+    },
+    {
+      "main_start": 118.8,
+      "qt_app": 191.3,
+      "mpv_loaded": 232.6,
+      "mw_imported": 284.3,
+      "mw_built": 466.7,
+      "signed_in": 478.6,
+      "window_shown": 888.4,
+      "categories": 894.4,
+      "channels_listed": 1049.4,
+      "first_frame": 1621.8
+    }
+  ],
+  "median_ms": {
+    "main_start": 118.8,
+    "qt_app": 191.6,
+    "mpv_loaded": 233.3,
+    "mw_imported": 284.6,
+    "mw_built": 471.6,
+    "signed_in": 482.8,
+    "window_shown": 894.2,
+    "categories": 899.6,
+    "channels_listed": 1056.2,
+    "first_frame": 1622.9
+  },
+  "complete_runs": 10
+}

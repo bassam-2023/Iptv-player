@@ -1,0 +1,159 @@
+{
+ "files": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\nfuture_scalar = \"keep me\"\nfuture_list = [1, 2.5, \"x\"]\nfuture_when = 2026-11-05T10:00:00+00:00\n\n[player]\nlow_latency = false\nvolume = 73\nmute = true\nhwdec = \"nvdec\"\nstream_format = \"ts\"\nfuture_player_key = 3.5\n\n[player.deep]\nx = [1, 2, { a = true }]\n\n[state]\nactive_profile = \"Çafé \\\"quoted\\\"\"\nlast_category_id = \"12\"\nlast_stream_id = 99\n\n[ui]\naccent = \"rose\"\n\n[newer_table]\nlist = [\"a\", \"b\"]\n",
+  "IPTVPlayer/favorites.json": "{\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"id\": 160000,\n      \"name\": \"قناة 0 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/0.png\",\n      \"epg_id\": null,\n      \"kind\": \"live\",\n      \"num\": 0,\n      \"category_id\": \"665\"\n    },\n    {\n      \"id\": 160001,\n      \"name\": \"قناة 1 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/1.png\",\n      \"epg_id\": \"e1\",\n      \"kind\": \"live\",\n      \"num\": 1,\n      \"category_id\": \"665\"\n    },\n    {\n      \"id\": 160002,\n      \"name\": \"قناة 2 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/2.png\",\n      \"epg_id\": null,\n      \"kind\": \"live\",\n      \"num\": 2,\n      \"category_id\": \"665\"\n    },\n    {\n      \"id\": 160003,\n      \"name\": \"قناة 3 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/3.png\",\n      \"epg_id\": \"e3\",\n      \"kind\": \"live\",\n      \"num\": 3,\n      \"category_id\": \"665\"\n    },\n    {\n      \"id\": 160004,\n      \"name\": \"قناة 4 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/4.png\",\n      \"epg_id\": null,\n      \"kind\": \"live\",\n      \"num\": 4,\n      \"category_id\": \"665\"\n    }\n  ],\n  \"Second\": [\n    {\n      \"id\": 160009,\n      \"name\": \"قناة 9 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/9.png\",\n      \"epg_id\": \"e9\",\n      \"kind\": \"live\",\n      \"num\": 9,\n      \"category_id\": \"665\"\n    }\n  ]\n}\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"name\": \"Çafé \\\"quoted\\\"\",\n    \"host\": \"http://h:80\",\n    \"username\": \"üser\",\n    \"password\": \"@@DPAPI:cMOkIHNz@@\"\n  },\n  {\n    \"name\": \"Second\",\n    \"host\": \"https://i\",\n    \"username\": \"u2\",\n    \"password\": \"@@DPAPI:cDI=@@\"\n  }\n]\n",
+  "IPTVPlayer/recent.json": "{\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"id\": 160000,\n      \"name\": \"قناة 0 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/0.png\",\n      \"epg_id\": null,\n      \"kind\": \"live\",\n      \"num\": 0,\n      \"category_id\": \"665\",\n      \"watched_at\": 1793000000\n    },\n    {\n      \"id\": 160001,\n      \"name\": \"قناة 1 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/1.png\",\n      \"epg_id\": \"e1\",\n      \"kind\": \"live\",\n      \"num\": 1,\n      \"category_id\": \"665\",\n      \"watched_at\": 1792996400\n    },\n    {\n      \"id\": 160002,\n      \"name\": \"قناة 2 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/2.png\",\n      \"epg_id\": null,\n      \"kind\": \"live\",\n      \"num\": 2,\n      \"category_id\": \"665\",\n      \"watched_at\": 1792992800\n    },\n    {\n      \"id\": 160003,\n      \"name\": \"قناة 3 ⭐\",\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"icon\": \"http://logos.example/3.png\",\n      \"epg_id\": \"e3\",\n      \"kind\": \"live\",\n      \"num\": 3,\n      \"category_id\": \"665\",\n      \"watched_at\": 1792989200\n    }\n  ]\n}\n"
+ },
+ "view": {
+  "player": {
+   "low_latency": false,
+   "volume": 73,
+   "mute": true,
+   "hwdec": "nvdec",
+   "stream_format": "ts"
+  },
+  "state": {
+   "last_category_id": "12",
+   "last_stream_id": 99,
+   "active_profile": "Çafé \"quoted\""
+  },
+  "accent": "rose",
+  "schema": 1,
+  "profiles": [
+   {
+    "name": "Çafé \"quoted\"",
+    "host": "http://h:80",
+    "username": "7350626077098446c63774724d06ab40c330376385041254e9230e8f93f52f89",
+    "password": "93c77c9e7fe0bf2271586735cf765c0fc39fa43bb667a66f00ad91dadb03276d"
+   },
+   {
+    "name": "Second",
+    "host": "https://i",
+    "username": "6ca202c88e549dff68c09bfafbfc60b2fac074debc1e6777e9ba4b6c703ed114",
+    "password": "3946ca64ff78d93ca61090a437cbb6b3d2ca0d488f5f9ccf3059608368b27693"
+   }
+  ],
+  "favorites": {
+   "Çafé \"quoted\"": [
+    {
+     "id": 160000,
+     "name": "قناة 0 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/0.png",
+     "epg_id": null,
+     "kind": "live",
+     "num": 0,
+     "category_id": "665"
+    },
+    {
+     "id": 160001,
+     "name": "قناة 1 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/1.png",
+     "epg_id": "e1",
+     "kind": "live",
+     "num": 1,
+     "category_id": "665"
+    },
+    {
+     "id": 160002,
+     "name": "قناة 2 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/2.png",
+     "epg_id": null,
+     "kind": "live",
+     "num": 2,
+     "category_id": "665"
+    },
+    {
+     "id": 160003,
+     "name": "قناة 3 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/3.png",
+     "epg_id": "e3",
+     "kind": "live",
+     "num": 3,
+     "category_id": "665"
+    },
+    {
+     "id": 160004,
+     "name": "قناة 4 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/4.png",
+     "epg_id": null,
+     "kind": "live",
+     "num": 4,
+     "category_id": "665"
+    }
+   ],
+   "Second": [
+    {
+     "id": 160009,
+     "name": "قناة 9 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/9.png",
+     "epg_id": "e9",
+     "kind": "live",
+     "num": 9,
+     "category_id": "665"
+    }
+   ]
+  },
+  "recent": {
+   "Çafé \"quoted\"": [
+    {
+     "id": 160000,
+     "name": "قناة 0 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/0.png",
+     "epg_id": null,
+     "kind": "live",
+     "num": 0,
+     "category_id": "665",
+     "watched_at": 1793000000
+    },
+    {
+     "id": 160001,
+     "name": "قناة 1 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/1.png",
+     "epg_id": "e1",
+     "kind": "live",
+     "num": 1,
+     "category_id": "665",
+     "watched_at": 1792996400
+    },
+    {
+     "id": 160002,
+     "name": "قناة 2 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/2.png",
+     "epg_id": null,
+     "kind": "live",
+     "num": 2,
+     "category_id": "665",
+     "watched_at": 1792992800
+    },
+    {
+     "id": 160003,
+     "name": "قناة 3 ⭐",
+     "category": "SPORTS \"4K\"",
+     "icon": "http://logos.example/3.png",
+     "epg_id": "e3",
+     "kind": "live",
+     "num": 3,
+     "category_id": "665",
+     "watched_at": 1792989200
+    }
+   ],
+   "Second": []
+  }
+ },
+ "after_cpp_rewrite": {
+  "IPTVPlayer/config.toml": "# IPTV player settings. Account credentials live in profiles.json\n# (passwords encrypted). DO NOT COMMIT (see .gitignore).\nschema = 1\nfuture_list = [1, 2.5, \"x\"]\nfuture_scalar = \"keep me\"\nfuture_when = 2026-11-05T10:00:00Z\n\n[player]\nlow_latency = false\nvolume = 73\nmute = true\nhwdec = \"nvdec\"\nstream_format = \"ts\"\nfuture_player_key = 3.5\n\n[player.deep]\nx = [1, 2, { a = true }]\n\n[state]\nactive_profile = \"Çafé \\\"quoted\\\"\"\nlast_category_id = \"12\"\nlast_stream_id = 99\n\n[ui]\naccent = \"rose\"\n\n[newer_table]\nlist = [\"a\", \"b\"]\n",
+  "IPTVPlayer/favorites.json": "{\n  \"Second\": [\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": \"e9\",\n      \"icon\": \"http://logos.example/9.png\",\n      \"id\": 160009,\n      \"kind\": \"live\",\n      \"name\": \"قناة 9 ⭐\",\n      \"num\": 9\n    }\n  ],\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": \"http://logos.example/0.png\",\n      \"id\": 160000,\n      \"kind\": \"live\",\n      \"name\": \"قناة 0 ⭐\",\n      \"num\": 0\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": \"e1\",\n      \"icon\": \"http://logos.example/1.png\",\n      \"id\": 160001,\n      \"kind\": \"live\",\n      \"name\": \"قناة 1 ⭐\",\n      \"num\": 1\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": \"http://logos.example/2.png\",\n      \"id\": 160002,\n      \"kind\": \"live\",\n      \"name\": \"قناة 2 ⭐\",\n      \"num\": 2\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": \"e3\",\n      \"icon\": \"http://logos.example/3.png\",\n      \"id\": 160003,\n      \"kind\": \"live\",\n      \"name\": \"قناة 3 ⭐\",\n      \"num\": 3\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": \"http://logos.example/4.png\",\n      \"id\": 160004,\n      \"kind\": \"live\",\n      \"name\": \"قناة 4 ⭐\",\n      \"num\": 4\n    }\n  ]\n}\n",
+  "IPTVPlayer/profiles.json": "[\n  {\n    \"host\": \"http://h:80\",\n    \"name\": \"Çafé \\\"quoted\\\"\",\n    \"password\": \"@@DPAPI:cMOkIHNz@@\",\n    \"username\": \"üser\"\n  },\n  {\n    \"host\": \"https://i\",\n    \"name\": \"Second\",\n    \"password\": \"@@DPAPI:cDI=@@\",\n    \"username\": \"u2\"\n  }\n]\n",
+  "IPTVPlayer/recent.json": "{\n  \"Second\": [],\n  \"Çafé \\\"quoted\\\"\": [\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": \"http://logos.example/0.png\",\n      \"id\": 160000,\n      \"kind\": \"live\",\n      \"name\": \"قناة 0 ⭐\",\n      \"num\": 0,\n      \"watched_at\": 1793000000\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": \"e1\",\n      \"icon\": \"http://logos.example/1.png\",\n      \"id\": 160001,\n      \"kind\": \"live\",\n      \"name\": \"قناة 1 ⭐\",\n      \"num\": 1,\n      \"watched_at\": 1792996400\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": null,\n      \"icon\": \"http://logos.example/2.png\",\n      \"id\": 160002,\n      \"kind\": \"live\",\n      \"name\": \"قناة 2 ⭐\",\n      \"num\": 2,\n      \"watched_at\": 1792992800\n    },\n    {\n      \"category\": \"SPORTS \\\"4K\\\"\",\n      \"category_id\": \"665\",\n      \"epg_id\": \"e3\",\n      \"icon\": \"http://logos.example/3.png\",\n      \"id\": 160003,\n      \"kind\": \"live\",\n      \"name\": \"قناة 3 ⭐\",\n      \"num\": 3,\n      \"watched_at\": 1792989200\n    }\n  ]\n}\n"
+ }
+}

@@ -1,0 +1,119 @@
+{
+ "size": [
+  1920,
+  640
+ ],
+ "hide": "region",
+ "notches_per_s": 12.0,
+ "video": true,
+ "screen_hz": 360.0,
+ "wheel_step_channels_px": 180,
+ "video_started": true,
+ "home_tiles": {
+  "recent": 12,
+  "favorites": 60,
+  "trend": 18
+ },
+ "home": {
+  "fps": 322.1,
+  "refreshes_with_new_frame_pct": 94.5,
+  "shown_of_possible_pct": 99.6,
+  "perfect_steps_pct": 96.1,
+  "frames_moved": 1378,
+  "repaints_total": 1461,
+  "iv_p50_ms": 2.78,
+  "iv_p95_ms": 3.52,
+  "iv_p99_ms": 8.75,
+  "iv_max_ms": 54.1,
+  "iv_stdev_ms": 3.07,
+  "step_p50_px": 2,
+  "step_p95_px": 3,
+  "step_max_px": 6,
+  "frame_p50_ms": 1.32,
+  "frame_p95_ms": 2.05,
+  "frame_max_ms": 6.0,
+  "delegate_ms": 0.12,
+  "rows": 3.8,
+  "flush_p50_ms": 0.97,
+  "flush_p95_ms": 1.29,
+  "flush_p99_ms": 1.84,
+  "flush_max_ms": 2.1,
+  "worst_gaps": [
+   {
+    "at_ms": 1506,
+    "gap_ms": 54.1,
+    "frame_ms": 1.1,
+    "flush_ms": 0.9,
+    "rows": 1,
+    "bar": 1
+   },
+   {
+    "at_ms": 2244,
+    "gap_ms": 53.5,
+    "frame_ms": 3.3,
+    "flush_ms": 1.8,
+    "rows": 8,
+    "bar": 500
+   },
+   {
+    "at_ms": 748,
+    "gap_ms": 51.7,
+    "frame_ms": 2.1,
+    "flush_ms": 1.1,
+    "rows": 8,
+    "bar": 500
+   },
+   {
+    "at_ms": 3736,
+    "gap_ms": 48.4,
+    "frame_ms": 1.8,
+    "flush_ms": 0.9,
+    "rows": 8,
+    "bar": 500
+   }
+  ],
+  "range_px": 501,
+  "mpv_drops": 224
+ },
+ "fold_home": {
+  "runs": 8,
+  "frames_per_run": 66,
+  "ideal_frames_per_run": 67.0,
+  "pct_of_ideal": 98.5,
+  "fps_first_half": 361.5,
+  "iv_p50_ms": 2.84,
+  "iv_p95_ms": 8.0,
+  "iv_max_ms": 52.3,
+  "first_frame_ms": 19.9,
+  "trigger_ms": 15.0,
+  "frame_p50_ms": 1.78,
+  "frame_p95_ms": 2.11,
+  "frame_max_ms": 6.9,
+  "flush_p50_ms": 0.89,
+  "delegate_ms": 0.52,
+  "rows": 7.1,
+  "repaints_total": 912,
+  "mpv_drops": 202
+ },
+ "crossfade": {
+  "runs": 11,
+  "frames_per_run": 45.1,
+  "ideal_frames_per_run": 44.0,
+  "pct_of_ideal": 102.5,
+  "fps_first_half": 363.0,
+  "iv_p50_ms": 2.87,
+  "iv_p95_ms": 5.7,
+  "iv_max_ms": 29.0,
+  "first_frame_ms": 16.4,
+  "trigger_ms": 6.8,
+  "frame_p50_ms": 1.31,
+  "frame_p95_ms": 1.61,
+  "frame_max_ms": 5.2,
+  "flush_p50_ms": 0.97,
+  "delegate_ms": 0.32,
+  "rows": 1.1,
+  "repaints_total": 647,
+  "mpv_drops": 213
+ },
+ "slot_exceptions": 0
+}

@@ -1,0 +1,125 @@
+ok    a glide wakes the clock
+ok    a notch lands exactly one step on
+ok    the clock parks when the glide ends
+ok    quick notches add up
+ok    moving the bar by hand stops the glide
+ok    ...and the glide stays stopped
+ok    grabbing the handle stops the glide
+ok    a glide stops at the end of the list
+ok    a glide on a list about to be deleted is running
+ok    deleting a list mid-glide is survived
+ok    animate_bar glides
+ok    animate_bar lands
+ok    the row under a still mouse gets its hover look when the list stops
+ok    channels: the moved pixels equal a full repaint
+ok    the filter leaves fewer rows
+ok    filtered channels: the moved pixels equal a full repaint
+ok    scrollToItem still works
+ok    after scrollToItem: the moved pixels equal a full repaint
+ok    rows repainted mid-scroll: the moved pixels equal a full repaint
+ok    the list leaves the pane's border alone
+ok    no resize grip overlaps the grid
+ok    no resize grip overlaps the channel list's place
+ok    a name too long for its tile moves
+ok    ...its text changes on screen
+ok    ...the rest of the tile stays put
+ok    grid: the moved pixels equal a full repaint
+ok    tiles are cached
+ok    focused tile: the moved pixels equal a full repaint
+ok    a new channel count repaints its tile
+ok    the playing category repaints its tile
+ok    an accent change keeps the scroll bars opaque
+ok    after an accent change: the moved pixels equal a full repaint
+ok    back on the channel list: the moved pixels equal a full repaint
+ok    back on the grid: the moved pixels equal a full repaint
+ok    an animation wakes the clock
+ok    ...and moves between its ends
+ok    ...lands exactly on its end value
+ok    ...finishes once
+ok    ...and the clock parks
+ok    stopping an animation calls nothing more
+ok    deleting what an animation moves is survived
+ok    the window has resize grips here
+ok    a grip lies over Home's page at rest
+ok    Home's page can scroll
+ok    no grip while the page glides
+ok    nothing over Home's page while it glides
+ok    the grips are back when it lands
+ok    Home: the moved pixels equal a full repaint
+ok    Home's page is opaque
+ok    Home: a picture of the page looks like the page
+ok    nothing over a rail's content, fade and paddles included
+ok    a rail's fade is on
+ok    the rail moved
+ok    a rail's fade stays put as it moves
+ok    ...and so do its paddles
+ok    a rail, with its paddles: the moved pixels equal a full repaint
+ok    a rail's fade and paddles stay over rebuilt cards
+ok    a paddle pages the rail
+ok    a rail after a paddle click: the moved pixels equal a full repaint
+ok    at its end a rail has no fade
+ok    Favorites: the moved pixels equal a full repaint
+ok    Favorites: a picture of the page looks like the page
+ok    Search: the moved pixels equal a full repaint
+ok    the Guide's canvases are opaque
+ok    nothing over the Guide's grid while it glides
+ok    the Guide: the moved pixels equal a full repaint
+ok    the Guide's channels: the moved pixels equal a full repaint
+ok    the Guide: a picture of the page looks like the page
+ok    the frozen column moves with the grid
+ok    the Guide's clock only moves on its tick
+ok    the now line follows the clock when it does
+ok    hovering a row repaints it
+ok    ...and leaving puts it back
+ok    a loading row starts the shimmer
+ok    ...a repaint of another row doesn't stop it
+ok    ...it shimmers
+ok    ...and stops when the row's answer lands
+ok    rows are cached
+ok    no more rows cached than allowed
+ok    the sidebar starts unfolded
+ok    a fold over a page without video puts a picture over it
+ok    ...the page has its final size at once
+ok    ...what's anchored to the right is pinned
+ok    ...and the sidebar is on its way
+ok    a fold lands exactly
+ok    ...the picture is gone
+ok    ...the page's layout runs again
+ok    ...and the clock parks
+ok    Home after a fold: the moved pixels equal a full repaint
+ok    an unfold lands exactly
+ok    ...with the logo back, its fade over
+ok    ...and done
+ok    ...Home looks as before
+ok    reversing a fold keeps its picture
+ok    ...and lands where it started
+ok    ...the page back at that size
+ok    switching page mid-fold drops the picture
+ok    ...and the fold still lands
+ok    ...with the new page beside it
+ok    resizing the window mid-fold drops the picture
+ok    ...the page fills the window
+ok    ...and unfolds again
+ok    the video is on screen
+ok    a fold over the video takes no picture of it
+ok    ...the page follows the sidebar
+ok    ...and lands
+ok    the pill sits on the active entry
+ok    it glides to a clicked entry
+ok    ...and lands on it
+ok    ...and the clock parks
+ok    a page switch fades
+ok    ...the new page is current at once
+ok    ...under something opaque, so it doesn't repaint
+ok    ...fading
+ok    a switch during a fade ends that fade
+ok    the last fade is gone
+ok    ...on the last page
+ok    Favorites after a fade: the moved pixels equal a full repaint
+ok    a fold during a fade ends the fade
+ok    an accent change keeps Home's page and rails opaque
+ok    ...and the bars
+ok    Home after an accent change: the moved pixels equal a full repaint
+ok    no exception in any slot or event
+
+ALL OK

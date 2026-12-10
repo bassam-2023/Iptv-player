@@ -1,0 +1,71 @@
+{
+    "samples": [
+        {
+            "handles": 537,
+            "private_mb": 750.421875,
+            "t_s": 30.011
+        },
+        {
+            "handles": 540,
+            "private_mb": 751.40234375,
+            "t_s": 60.012
+        },
+        {
+            "handles": 544,
+            "private_mb": 760.27734375,
+            "t_s": 90.004
+        },
+        {
+            "handles": 548,
+            "private_mb": 760.81640625,
+            "t_s": 120.006
+        },
+        {
+            "handles": 548,
+            "private_mb": 753.34375,
+            "t_s": 150.026
+        },
+        {
+            "handles": 552,
+            "private_mb": 752.921875,
+            "t_s": 180.02
+        },
+        {
+            "handles": 556,
+            "private_mb": 749.62109375,
+            "t_s": 210.019
+        },
+        {
+            "handles": 560,
+            "private_mb": 749.56640625,
+            "t_s": 240.022
+        },
+        {
+            "handles": 564,
+            "private_mb": 749.046875,
+            "t_s": 270.023
+        },
+        {
+            "handles": 568,
+            "private_mb": 751.94140625,
+            "t_s": 300.022
+        },
+        {
+            "handles": 572,
+            "private_mb": 751.4296875,
+            "t_s": 330.025
+        },
+        {
+            "handles": 576,
+            "private_mb": 751.69921875,
+            "t_s": 360.019
+        },
+        {
+            "handles": 584,
+            "private_mb": 752.2265625,
+            "t_s": 390.027
+        }
+    ],
+    "started": 28,
+    "switches": 14
+}

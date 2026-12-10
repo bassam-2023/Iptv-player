@@ -1,0 +1,25 @@
+{
+    "events": [
+        {
+            "event": "started",
+            "t": 0.57
+        },
+        {
+            "event": "reconnecting:1",
+            "t": 17.014
+        },
+        {
+            "event": "started",
+            "t": 17.544
+        },
+        {
+            "event": "recovered",
+            "t": 20.015
+        },
+        {
+            "event": "stream_unhealthy",
+            "t": 39.019
+        }
+    ],
+    "last_error": ""
+}

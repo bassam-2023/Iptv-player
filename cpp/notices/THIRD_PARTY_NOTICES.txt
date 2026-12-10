@@ -1,0 +1,93 @@
+IPTV Player uses these open source components. Each stays under its own licence.
+
+Qt 6.11.1
+  Copyright (C) The Qt Company Ltd. and other contributors.
+  Used under the GNU Lesser General Public License version 3 (lgpl-3.0.txt, gpl-3.0.txt).
+  Linked dynamically: the Qt6*.dll files and plugin folders next to IPTVPlayer.exe can be replaced
+  with your own build of Qt 6.11.
+  Source: https://download.qt.io/official_releases/qt/6.11/
+
+toml++ 3.4.0
+  Copyright (c) Mark Gillard. MIT licence (tomlplusplus-MIT.txt).
+  Source: https://github.com/marzer/tomlplusplus
+
+
+libmpv-2.dll
+------------
+IPTV Player loads libmpv-2.dll at runtime: you can replace it with your own compatible build. The
+libmpv-2.dll shipped is our own build. Everything below is linked into that one DLL.
+
+The exact sources and the scripts that build it are in the app's source repository, in cpp/tools/libmpv:
+fetch_sources.py holds every source URL with its pinned SHA-256 or commit, fetch_toolchain.py the
+MSYS2 toolchain, build.sh the configuration of every library, and patches/ the one change made to mpv's
+build file (mpv-d3d-hwaccel-without-d3d11.patch; no source file is changed). The source archives are the
+upstream ones at these URLs; ask us and we will provide a copy of the exact source.
+
+mpv, commit 858e0e50872b163a6fdf7a5477cd6d282d4d5f6f (0.41.0-1446-g858e0e508)
+  Copyright (C) the mpv developers.
+  Built with -Dgpl=false, without the GPL-only files, and used under the GNU Lesser General Public
+  License version 2.1 or later (lgpl-2.1.txt).
+  Source: https://github.com/mpv-player/mpv
+
+FFmpeg, commit 5048d707a3d57aaf91579116dbe64585a9715cd8 (N-128416-g5048d707a)
+  libavcodec, libavformat, libavfilter, libavutil, libswresample, libswscale.
+  Copyright (C) the FFmpeg developers.
+  Configured without --enable-gpl, --enable-version3 or --enable-nonfree ("License: LGPL version 2.1
+  or later"), and used under the GNU Lesser General Public License version 2.1 or later (lgpl-2.1.txt).
+  Source: https://github.com/FFmpeg/FFmpeg
+
+libplacebo v7.387.0 (commit 275f7dea27924cdd34ab2e6c20e448b6bc4fab65)
+  Copyright (C) the libplacebo developers.
+  GNU Lesser General Public License version 2.1 or later (lgpl-2.1.txt).
+  Source: https://code.videolan.org/videolan/libplacebo
+  It includes:
+  - glad, the OpenGL loader it generates: the generator is MIT, the generated code is (WTFPL or
+    CC0-1.0) and Apache-2.0, after the Khronos specifications (glad-MIT.txt, apache-2.0.txt).
+  - fast_float: Apache-2.0, MIT or Boost licence, used here under the MIT licence (fast_float-MIT.txt).
+
+libass 0.17.5
+  Copyright (C) 2006-2016 libass contributors. ISC licence (libass-ISC.txt).
+  Source: https://github.com/libass/libass
+
+FreeType 2.14.3
+  Portions of this software are copyright (C) 2026 The FreeType Project (https://freetype.org).
+  All rights reserved. Used under the FreeType License (freetype-FTL.txt).
+  Its gzip module carries zlib's code under the zlib licence (zlib.txt).
+  Source: https://download.savannah.gnu.org/releases/freetype/
+
+HarfBuzz 15.0.0
+  Copyright (C) the HarfBuzz authors (listed in harfbuzz-MIT.txt). The "Old MIT" licence
+  (harfbuzz-MIT.txt).
+  Source: https://github.com/harfbuzz/harfbuzz
+
+GNU FriBidi 1.0.17
+  Copyright (C) the FriBidi authors.
+  GNU Lesser General Public License version 2.1 or later (lgpl-2.1.txt).
+  Source: https://github.com/fribidi/fribidi
+
+GNU libiconv 1.19.1 (MSYS2 package mingw-w64-ucrt-x86_64-libiconv 1.19.1-1, used by libass)
+  Copyright (C) Free Software Foundation, Inc.
+  The library is under the GNU Lesser General Public License version 2.1 or later (lgpl-2.1.txt).
+  Source: https://ftp.gnu.org/gnu/libiconv/libiconv-1.19.1.tar.gz
+
+zlib 1.3.2 (MSYS2 package mingw-w64-ucrt-x86_64-zlib 1.3.2-3)
+  Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler. zlib licence (zlib.txt).
+  Source: https://zlib.net/
+
+nv-codec-headers 13.1.15.0
+  Copyright (c) 2016 and (c) 2010-2026 NVIDIA Corporation. MIT licence (nv-codec-headers-MIT.txt).
+  Header only: NVIDIA's driver is loaded at runtime and isn't part of IPTV Player.
+  Source: https://github.com/FFmpeg/nv-codec-headers
+
+GCC 16.2.0 runtime: libgcc and libstdc++, linked statically
+  Copyright (C) Free Software Foundation, Inc.
+  GNU General Public License version 3 (gpl-3.0.txt) with the GCC Runtime Library Exception
+  version 3.1 (gcc-runtime-exception-3.1.txt), which allows them in a program under any licence.
+  MSYS2 packages mingw-w64-ucrt-x86_64-libgcc and -libstdc++ 16.2.0-6.
+  Source: https://gcc.gnu.org/
+
+mingw-w64 runtime and winpthreads, linked statically
+  Copyright (C) the mingw-w64 project. The MinGW-w64 runtime licence (mingw-w64-runtime.txt) and the
+  winpthreads licence (winpthreads.txt).
+  MSYS2 packages mingw-w64-ucrt-x86_64-crt and -winpthreads 14.0.0.r598.ge3d18511f-1.
+  Source: https://www.mingw-w64.org/
