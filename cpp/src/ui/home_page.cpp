@@ -494,53 +494,6 @@ private:
     QList<QWidget *> m_items;
 };
 
-// An accent preset's swatch: a 32 px disc, ringed in white 3 px out when it's the one in use. RING px around it hold the ring.
-class AccentSwatch : public QAbstractButton {
-public:
-    AccentSwatch(const QString &color, QWidget *parent = nullptr) : QAbstractButton(parent), m_color(color)
-    {
-        setCheckable(true);
-        setFixedSize(42, 42);
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::TabFocus);
-        setAttribute(Qt::WA_Hover, true);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF disc(5, 5, 32, 32);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(m_color));
-        p.drawEllipse(isDown() ? disc.adjusted(1, 1, -1, -1) : disc);
-        QColor ring;
-        if (isChecked() || theme::focusVisible(this))
-            ring = QColor(theme::FACE);
-        else if (underMouse())
-            ring = QColor(255, 255, 255, 90);
-        if (ring.isValid()) {
-            p.setPen(QPen(ring, 2));
-            p.setBrush(Qt::NoBrush);
-            p.drawEllipse(disc.adjusted(-4, -4, 4, 4));
-        }
-    }
-    void enterEvent(QEnterEvent *event) override
-    {
-        QAbstractButton::enterEvent(event);
-        update();
-    }
-    void leaveEvent(QEvent *event) override
-    {
-        QAbstractButton::leaveEvent(event);
-        update();
-    }
-
-private:
-    QString m_color;
-};
-
 // A Settings > App entry, the design's rw(): a white 40 px disc with the room's icon, the label, a chevron flush right; 64 px tall, over
 // a hairline, lit faintly on hover.
 class SettingsAction : public QAbstractButton {
@@ -3046,39 +2999,6 @@ QWidget *HomePage::buildSettingsPage()
     setDecoder(QString(), false);
     body->addWidget(settingsSection(QStringLiteral("Playback"), play));
 
-    // Appearance: the accent presets, never the reserved LIVE, OK or GOLD signal colours.
-    auto *accentWrap = new QWidget;
-    auto *accentRow = new QHBoxLayout(accentWrap);
-    accentRow->setContentsMargins(0, 0, 0, 0);
-    accentRow->setSpacing(14 - 10);
-    m_accentGroup = new QButtonGroup(this);
-    m_accentGroup->setExclusive(true);
-    for (const theme::AccentPreset &preset : theme::accentPresets()) {
-        const QString key = QString::fromLatin1(preset.key);
-        const QString label = QString::fromUtf8(preset.label);
-        auto *sw = new AccentSwatch(QString::fromLatin1(preset.accent));
-        sw->setObjectName(QStringLiteral("AccentSwatch"));
-        sw->setProperty("tone", key);
-        sw->setToolTip(label);
-        sw->setAccessibleName(label + QStringLiteral(" accent"));
-        connect(sw, &QAbstractButton::clicked, this, [this, key] { onAccentClicked(key); });
-        m_accentGroup->addButton(sw);
-        accentRow->addWidget(sw);
-        m_accentSwatches.insert(key, sw);
-    }
-    m_accentLabel = new QLabel(QString());
-    m_accentLabel->setObjectName(QStringLiteral("AccentName"));
-    m_accentLabel->setFont(theme::font(15, 600));
-    accentRow->addSpacing(22 - ring - accentRow->spacing());  // 14 px gap and 8 px margin
-    accentRow->addWidget(m_accentLabel, 0, Qt::AlignVCenter);
-    setAccent(theme::ACCENT_KEY);
-    auto *appr = new QWidget;
-    auto *apc = new QVBoxLayout(appr);
-    apc->setContentsMargins(0, 0, 0, 0);
-    apc->setSpacing(0);
-    apc->addWidget(settingsRow(QStringLiteral("Accent colour"), QStringLiteral("Some colours update fully after a restart."), accentWrap));
-    body->addWidget(settingsSection(QStringLiteral("Appearance"), appr));
-
     // App: three actions. "Account info" lives with the account above: one entry point, not the same dialog twice.
     auto *app = new QWidget;
     auto *ac = new QVBoxLayout(app);
@@ -3106,7 +3026,9 @@ QWidget *HomePage::buildSettingsPage()
     auto *dc = new QVBoxLayout(danger);
     dc->setContentsMargins(0, 0, 0, 0);
     dc->setSpacing(0);
-    dc->addWidget(settingsRow(QStringLiteral("Remove current profile"), QStringLiteral("Deletes its favorites and history from this PC"), removeKey, 0));
+    QFrame *removeRow = settingsRow(QStringLiteral("Remove current profile"), QStringLiteral("Deletes its favorites and history from this PC"), removeKey, 0);
+    m_removeHint = removeRow->findChild<QLabel *>(QStringLiteral("SettingsRowHint"));
+    dc->addWidget(removeRow);
     body->addWidget(settingsSection(QStringLiteral("Danger zone"), danger));
 
     body->addStretch(1);
@@ -3136,6 +3058,9 @@ void HomePage::setProfiles(const QList<config::Profile> &profiles, const QString
     const bool canRemove = m_profiles.size() > 1;
     m_btnRemove->setEnabled(canRemove);
     m_btnRemove->setToolTip(canRemove ? QString() : QStringLiteral("Add another playlist before removing this one"));
+    if (m_removeHint)
+        m_removeHint->setText(canRemove ? QStringLiteral("Deletes its favorites and history from this PC")
+                                        : QStringLiteral("Your only playlist can't be removed. Add another one first."));
 }
 
 void HomePage::setActiveMeta(std::optional<int> categories)
@@ -3324,25 +3249,6 @@ void HomePage::setLowLatency(bool on)
     m_chkLowLat->blockSignals(true);
     m_chkLowLat->setChecked(on);
     m_chkLowLat->blockSignals(false);
-}
-
-void HomePage::setAccent(const QString &key)
-{
-    // Reflects the active accent preset in Settings, without a signal.
-    QAbstractButton *sw = m_accentSwatches.value(key);
-    if (sw && !sw->isChecked())
-        sw->setChecked(true);
-    QString label;
-    for (const theme::AccentPreset &preset : theme::accentPresets())
-        if (key == QLatin1String(preset.key))
-            label = QString::fromUtf8(preset.label);
-    m_accentLabel->setText(label);
-}
-
-void HomePage::onAccentClicked(const QString &key)
-{
-    setAccent(key);
-    emit accentChanged(key);
 }
 
 // Settings' decoder pill. Empty or "—" text: nothing decoded yet, a neutral "Idle" chip, never a bare dash.

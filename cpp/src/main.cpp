@@ -183,7 +183,7 @@ int main(int argc, char **argv)
     // Config first: the saved accent must be in place before the stylesheet applies and before any widget reads it.
     config::Config cfg = config::loadConfig();
     perf_trace::mark("config_loaded");
-    theme::setAccent(cfg.ui.accent);
+    theme::setAccent(QString::fromLatin1(theme::DEFAULT_ACCENT));  // fixed: Settings no longer offers others
     theme::applyTheme(&app);
     perf_trace::mark("theme_applied");
     // A hidden run is a test or a bench: it talks to the local stand-in alone and is never audible (the stand-in's test stream is a

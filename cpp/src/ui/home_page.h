@@ -106,7 +106,6 @@ public:
     void refreshSearch();  // re-runs the current query, after the channel index or the categories arrive
     void setFormat(const QString &format);
     void setLowLatency(bool on);
-    void setAccent(const QString &key);
     void setDecoder(const QString &text, bool hardware);
     // active and max: the connection counts, empty when unknown.
     void setAccount(const QString &name, const QString &status, const QString &expires, const QString &active, const QString &max,
@@ -141,7 +140,6 @@ signals:
     void guideEpgRequested(qint64 streamId);        // one channel's EPG, lazily
     void formatChanged(const QString &format);      // "ts" or "m3u8"
     void lowLatencyChanged(bool on);
-    void accentChanged(const QString &key);
     void checkUpdatesRequested();
     void accountRequested();
     void hotkeysRequested();
@@ -201,7 +199,6 @@ private:
 
     // Settings and playlists
     void emitEditActive();
-    void onAccentClicked(const QString &key);
     void rebuildPlaylists();
     QString playlistMeta(const config::Profile &profile, bool isActive) const;
     QWidget *makePlaylistCard(const config::Profile &profile);
@@ -336,10 +333,8 @@ private:
     QLabel *m_decIcon = nullptr;
     QLabel *m_decText = nullptr;
     QLabel *m_decHint = nullptr;
-    QButtonGroup *m_accentGroup = nullptr;
-    QHash<QString, QAbstractButton *> m_accentSwatches;
-    QLabel *m_accentLabel = nullptr;
     QAbstractButton *m_btnRemove = nullptr;
+    QLabel *m_removeHint = nullptr;  // its row's second line: why it's off
 
     EpgGuide *m_guide = nullptr;
     QScrollArea *m_settingsScroll = nullptr;

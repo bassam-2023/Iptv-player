@@ -971,8 +971,6 @@ void MainWindow::wireHome()
     connect(m_home, &HomePage::favoriteToggled, this, &MainWindow::toggleFeaturedFavorite);
     connect(m_home, &HomePage::formatChanged, this, &MainWindow::setStreamFormat);
     connect(m_home, &HomePage::lowLatencyChanged, this, &MainWindow::onSettingsLowLatency);
-    connect(m_home, &HomePage::accentChanged, this, &MainWindow::onAccentChanged);
-    m_home->setAccent(m_config->ui.accent);
     connect(m_home, &HomePage::checkUpdatesRequested, this, [this] { checkForUpdates(false); });
     connect(m_home, &HomePage::accountRequested, this, &MainWindow::showAccount);
     connect(m_home, &HomePage::hotkeysRequested, this, &MainWindow::showHotkeys);
@@ -1104,26 +1102,6 @@ void MainWindow::onSettingsLowLatency(bool on)
     m_videoContainer->osd->syncFromController();
     m_watchInfo->syncPlayer();
     queueConfigSave();
-}
-
-void MainWindow::onAccentChanged(const QString &key)
-{
-    // Settings > Appearance: persist, rebuild the sheets, re-apply.
-    bool known = false;
-    const QList<theme::AccentPreset> &presets = theme::accentPresets();
-    for (const theme::AccentPreset &preset : presets)
-        known = known || QLatin1String(preset.key) == key;
-    if (!known)
-        return;
-    m_config->ui.accent = key;
-    queueConfigSave();
-    theme::setAccent(key);
-    if (auto *app = qobject_cast<QApplication *>(QCoreApplication::instance()))
-        app->setStyleSheet(theme::STYLESHEET);
-    m_videoContainer->refreshTheme();
-    m_titlebar->refreshTheme();
-    m_home->setAccent(key);
-    m_listChan->viewport()->update();  // the delegate reads tokens at paint time
 }
 
 void MainWindow::toggleFeaturedFavorite()

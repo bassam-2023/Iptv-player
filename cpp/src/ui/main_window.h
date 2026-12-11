@@ -154,7 +154,6 @@ private:
     std::pair<QString, QList<Stream>> homeSample(const QSet<qint64> &onHome) const;
     QList<std::pair<Stream, QString>> recentRows() const;
     void onSettingsLowLatency(bool on);
-    void onAccentChanged(const QString &key);
     void toggleFeaturedFavorite();
     void syncLiveChrome();
     void onHomeProfileChosen(const config::Profile &profile);

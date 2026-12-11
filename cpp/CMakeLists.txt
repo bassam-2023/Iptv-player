@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(IPTVPlayer VERSION 3.0.0 LANGUAGES CXX RC)
+project(IPTVPlayer VERSION 3.0.1 LANGUAGES CXX RC)
 
 # Qt under the LGPL: linked dynamically so users can replace it. libmpv is loaded at runtime.
 set(CMAKE_CXX_STANDARD 20)
@@ -102,5 +102,5 @@ target_link_options(fake_installer PRIVATE /ENTRY:wWinMainCRTStartup)
 add_dependencies(iptv_tests fake_installer)
 add_test(NAME iptv_tests COMMAND iptv_tests)
 
-add_executable(iptv_bench bench/bench_main.cpp bench/bench_compare.cpp bench/bench_player.cpp bench/bench_scroll.cpp bench/bench_shots.cpp bench/bench_signin.cpp bench/bench_demo.cpp)
+add_executable(iptv_bench bench/bench_main.cpp bench/bench_compare.cpp bench/bench_player.cpp bench/bench_scroll.cpp bench/bench_shots.cpp bench/bench_signin.cpp bench/bench_demo.cpp bench/bench_profiles.cpp)
 target_link_libraries(iptv_bench PRIVATE iptv_ui)

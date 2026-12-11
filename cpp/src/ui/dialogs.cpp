@@ -174,6 +174,8 @@ void CardDialog::finish(const QString &key)
 
 namespace {
 
+std::optional<bool> g_confirmAnswer;
+
 // A hidden test run must not put a dialog on the screen.
 bool skippedWhileHidden(const QString &title, const QString &text)
 {
@@ -209,10 +211,15 @@ void message(QWidget *parent, const QString &title, const QString &text, const Q
     dialog.exec();
 }
 
+void setConfirmAnswerForTests(std::optional<bool> answer)
+{
+    g_confirmAnswer = answer;
+}
+
 bool confirm(QWidget *parent, const QString &title, const QString &text, const QString &ok, const QString &cancel, bool danger, const QString &kind)
 {
     if (skippedWhileHidden(title, text))
-        return false;
+        return g_confirmAnswer.value_or(false);
     CardDialog dialog(parent, title, !kind.isEmpty() ? kind : danger ? QStringLiteral("danger") : QStringLiteral("question"));
     dialog.addText(text);
     // A destructive confirm defaults to Cancel, so Enter never deletes.

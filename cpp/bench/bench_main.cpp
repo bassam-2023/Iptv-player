@@ -86,6 +86,7 @@ int benchShots(int argc, char **argv);   // bench_shots.cpp
 int benchSignin(int argc, char **argv);  // bench_signin.cpp
 int benchCompare(int argc, char **argv); // bench_compare.cpp
 int benchDemo(int argc, char **argv);    // bench_demo.cpp
+int benchProfiles(int argc, char **argv); // bench_profiles.cpp
 
 int main(int argc, char **argv)
 {
@@ -102,6 +103,8 @@ int main(int argc, char **argv)
         return benchScroll(argc, argv);
     if (argc >= 2 && qstrcmp(argv[1], "shots") == 0)
         return benchShots(argc, argv);
+    if (argc >= 2 && qstrcmp(argv[1], "removeprofile") == 0)
+        return benchProfiles(argc, argv);
     if (argc >= 2 && qstrcmp(argv[1], "demo") == 0)
         return benchDemo(argc, argv);
     if (argc >= 2 && qstrcmp(argv[1], "signin") == 0)

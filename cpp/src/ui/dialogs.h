@@ -76,4 +76,7 @@ public:
                   const QHash<QString, QString> &tones = {});
 };
 
+// Hidden runs only: confirm() answers this instead of skipping (and saying no), so a check can take a confirmed path. Empty: skip.
+void setConfirmAnswerForTests(std::optional<bool> answer);
+
 }  // namespace dialogs
