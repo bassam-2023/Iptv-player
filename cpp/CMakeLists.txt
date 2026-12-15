@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(IPTVPlayer VERSION 3.0.1 LANGUAGES CXX RC)
+project(IPTVPlayer VERSION 3.0.2 LANGUAGES CXX RC)
 
 # Qt under the LGPL: linked dynamically so users can replace it. libmpv is loaded at runtime.
 set(CMAKE_CXX_STANDARD 20)
@@ -60,6 +60,7 @@ add_library(iptv_ui STATIC
     src/ui/home_page.cpp
     src/ui/icons.cpp
     src/ui/live_browser.cpp
+    src/ui/multi_screen.cpp
     src/ui/login.cpp
     src/ui/main_window.cpp
     src/ui/menus.cpp

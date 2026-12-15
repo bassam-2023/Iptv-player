@@ -30,11 +30,12 @@ class ListSkeleton;
 class Toast;
 class HomePage;
 class MenuHeader;
+class MultiScreen;
 class MpvGlWidget;
 class PlayerController;
 class QAction;
 class QFrame;
-class QHBoxLayout;
+class QBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -98,6 +99,12 @@ public:
     PlayerController *controller() const { return m_controller; }
     VideoContainer *videoContainer() const { return m_videoContainer; }
     MpvGlWidget *videoWidget() const { return m_videoWidget; }
+    // Multi-screen: a second player beside the first. The second is made the first time it's opened.
+    MultiScreen *multiScreen() const { return m_screens; }
+    PlayerController *secondController() const { return m_controller2; }
+    VideoContainer *secondContainer() const { return m_container2; }
+    void setMultiScreen(bool on);
+    void playSecond(const Stream &stream);
     HomePage *homePage() const { return m_home; }
     WatchInfo *watchInfo() const { return m_watchInfo; }
     QLineEdit *filterEdit() const { return m_edFilter; }
@@ -156,6 +163,7 @@ private:
     void onSettingsLowLatency(bool on);
     void toggleFeaturedFavorite();
     void syncLiveChrome();
+    void fitLiveSplit();
     void onHomeProfileChosen(const config::Profile &profile);
     void onHomeContinue();
     void onHomeChannelChosen(const Stream &stream);
@@ -226,6 +234,21 @@ private:
     void updateChannelCount();
     void onChannelClicked(QListWidgetItem *item);
     void onChannelMenu(const QPoint &pos);
+    bool onChannelListMouse(QEvent *event);
+    void startChannelDrag(int row);
+    void ensureSecondScreen();
+    void zapSecond(int delta);
+    void syncSecondNeighbours();
+    void fetchSecondNowPlaying(const Stream &stream);
+    bool secondRefused() const;
+    void onSecondFailed();
+    void onStreamDropped(qint64 id, int screen);
+    void swapScreens();
+    void syncMultiAction();
+    void syncSecondGearMenu();
+    std::optional<qint64> secondLiveId() const;
+    PlayerController *activeController() const;  // the selected screen's player
+    VideoContainer *activeContainer() const;
     QString favLabel() const;
     void updateFavCategoryLabel();
     void applyChannelFilter();
@@ -364,6 +387,21 @@ private:
     MpvGlWidget *m_videoWidget = nullptr;
     PlayerController *m_controller = nullptr;
     VideoContainer *m_videoContainer = nullptr;
+    MultiScreen *m_screens = nullptr;
+    // The second screen: its own player, with its own volume and mute that start as the first's and are never saved.
+    config::PlayerPrefs m_prefs2;
+    MpvGlWidget *m_video2 = nullptr;
+    PlayerController *m_controller2 = nullptr;
+    VideoContainer *m_container2 = nullptr;
+    std::optional<Stream> m_pending2;  // waits for the second screen's render context
+    qint64 m_secondNowTarget = 0;
+    QMenu *m_gearMenu2 = nullptr;
+    MenuHeader *m_gearHeader2 = nullptr;
+    QAction *m_actSwap = nullptr;
+    QAction *m_actReload2 = nullptr;
+    QAction *m_actMulti = nullptr;
+    std::optional<QPoint> m_dragStart;  // a press on a channel row that may become a drag to a screen
+    int m_dragRow = -1;
     UpdateDialog *m_updateDialog = nullptr;
     bool m_shown = false;
     bool m_holdStart = false;     // shown before the sign-in answered: afterShow waits for startAfterSignIn
@@ -391,7 +429,9 @@ private:
     QWidget *m_leftPanel = nullptr;
     WatchInfo *m_watchInfo = nullptr;
     WatchColumn *m_watchCol = nullptr;
-    QHBoxLayout *m_rootLayout = nullptr;
+    QBoxLayout *m_rootLayout = nullptr;
+    QBoxLayout *m_paneHeader = nullptr;  // the channel pane's header: a column, or one line under two screens
+    QWidget *m_multiClose = nullptr;     // leaves multi-screen, at that line's end
     CategoryGrid *m_catGrid = nullptr;
     QStackedWidget *m_liveStack = nullptr;
     QWidget *m_liveSplit = nullptr;

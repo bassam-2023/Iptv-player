@@ -140,6 +140,8 @@ public:
     // The channels Up and Down zap to, named on the keys left of play. An empty name disables its key.
     void setNeighbours(const QString &prevNumber, const QString &prevName, const QString &nextNumber, const QString &nextName);
     void setFullscreenShown(bool on);  // the fullscreen key enters or leaves
+    // Beside another screen each needs its own volume: the pill stays longest, and Picture-in-Picture, which floats one screen, goes.
+    void setSharing(bool on);
     void refreshLowLat(bool on);
     void refreshPause(bool paused);
     void refreshMute(bool muted);
@@ -181,6 +183,7 @@ private:
     bool m_resElsewhere = false;
     bool m_compact = false;
     bool m_tiny = false;
+    bool m_sharing = false;
     bool m_delayHasData = false;
     QWidget *m_keys = nullptr;  // the two channel keys, stacked
     QHBoxLayout *m_row = nullptr;
@@ -416,6 +419,7 @@ public:
     void setIdle(bool idle, const std::optional<QString> &title = std::nullopt, const std::optional<QString> &hint = std::nullopt);
     bool isIdle() const { return m_idle; }
     void setPip(bool on);
+    void setSharing(bool on);  // multi-screen: another screen is beside this one
     double pipAspect() const;
     void showOsd();
     // The split view puts the player's controls under the video (WatchInfo): no OSD, card, gear or badges over the picture then.
@@ -456,6 +460,7 @@ private:
     std::optional<std::pair<QColor, QColor>> m_standIn;
     QWidget *m_dim;  // the design's 60% shade over the picture under a status or reconnect panel
     int edge() const;
+    bool crowded() const { return m_sharing && width() < 360; }  // beside another screen in a small window: PiP's small keys
     void placeOsd();
     void placeGear();
     int cardRoom() const;
@@ -485,6 +490,7 @@ private:
     bool m_pip = false;
     bool m_idle = false;
     bool m_controlsBelow = false;
+    bool m_sharing = false;
     std::optional<QString> m_statusText;
     std::optional<QPoint> m_dragOffset;
     QTimer m_dragKeepalive;

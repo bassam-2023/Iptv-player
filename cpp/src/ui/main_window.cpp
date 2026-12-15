@@ -1,4 +1,5 @@
 #include "ui/main_window.h"
+#include "ui/multi_screen.h"
 
 #include "ui/ambient.h"
 
@@ -31,6 +32,8 @@
 #include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
+#include <QDrag>
+#include <QMimeData>
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDateTime>
@@ -45,6 +48,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
@@ -103,6 +107,8 @@ constexpr int TITLEBAR_H = 56;
 // picture and the channel pane.
 const QMargins SPLIT_MARGINS(56, 24, 44, 0);
 constexpr int SPLIT_GAP = 52;
+const QMargins DUAL_PANE_MARGINS(32, 14, 32, 0);  // the channel pane under two screens
+constexpr int DUAL_PANE_MIN = 200;                // its least height: the header line and two channels
 
 double monotonic()
 {
@@ -156,6 +162,18 @@ protected:
 
 private:
     std::function<bool(QKeyEvent *)> m_handler;
+};
+
+// Hands every event on a widget to a handler, which returns true to eat it.
+class EventHook : public QObject {
+public:
+    EventHook(QWidget *widget, std::function<bool(QEvent *)> handler) : QObject(widget), m_handler(std::move(handler)) { widget->installEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override { return m_handler(event); }
+
+private:
+    std::function<bool(QEvent *)> m_handler;
 };
 
 // Calls back whenever a widget is shown. The channel list is usually populated while another page is on screen, with nothing visible to
@@ -513,6 +531,9 @@ MainWindow::MainWindow(config::Config *config, std::shared_ptr<xtream::XtreamCli
     connect(m_videoContainer, &VideoContainer::skipBackRequested, this, [this] { zap(-1); });
     connect(m_videoContainer, &VideoContainer::skipForwardRequested, this, [this] { zap(1); });
     m_videoContainer->setFocusPolicy(Qt::StrongFocus);
+    m_screens = new MultiScreen(m_videoContainer);
+    connect(m_screens, &MultiScreen::streamDropped, this, &MainWindow::onStreamDropped, Qt::QueuedConnection);  // not inside the drag's own loop
+    connect(m_screens, &MultiScreen::selectedChanged, this, [this] { m_listChan->viewport()->update(); });
 
     buildUi();
     perf_trace::mark("mw_ui_built");
@@ -657,13 +678,16 @@ void MainWindow::buildUi()
                                           [this] { return playingLiveId().value_or(0); },
                                           [this](int row) { return rowLogo(row); },
                                           [this](qint64 id) { return m_favIds.contains(id); },
-                                          [this](const Stream &stream) { toggleFavorite(stream); }},
+                                          [this](const Stream &stream) { toggleFavorite(stream); },
+                                          [this] { return secondLiveId().value_or(0); }},
                                          m_listChan);
     m_listChan->setItemDelegate(m_chanDelegate);
     connect(m_listChan, &QListWidget::itemClicked, this, &MainWindow::onChannelClicked);
     connect(m_listChan, &QListWidget::itemActivated, this, &MainWindow::onChannelClicked);
     m_listChan->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_listChan, &QListWidget::customContextMenuRequested, this, &MainWindow::onChannelMenu);
+    // A channel dragged out of the list onto the video plays there: the left screen, or the right one, which opens multi-screen.
+    new EventHook(m_listChan->viewport(), [this](QEvent *event) { return onChannelListMouse(event); });
     // EPG and logo fetching follows the resting viewport.
     m_visibleTimer.setSingleShot(true);
     m_visibleTimer.setInterval(VISIBLE_DEBOUNCE_MS);
@@ -743,7 +767,19 @@ void MainWindow::buildUi()
     filterRow->setSpacing(16);
     filterRow->addWidget(m_edFilter, 1);
     filterRow->addWidget(m_chanCount, 0, Qt::AlignVCenter);
+    auto *multiClose = new ambient::FacePushButton(QStringLiteral("Close multi-screen"));
+    multiClose->setObjectName(QStringLiteral("MultiScreenClose"));
+    multiClose->setProperty("variant", QStringLiteral("face"));
+    multiClose->setIconKind(QStringLiteral("close"));
+    multiClose->setFixedSize(multiClose->sizeHint());
+    multiClose->setFocusPolicy(Qt::NoFocus);
+    multiClose->setToolTip(QStringLiteral("Back to one screen (S)"));
+    multiClose->hide();
+    connect(multiClose, &QPushButton::clicked, this, [this] { setMultiScreen(false); });
+    m_multiClose = multiClose;
+    filterRow->addWidget(multiClose, 0, Qt::AlignVCenter);
     headerCol->addLayout(filterRow);
+    m_paneHeader = headerCol;
 
     // The left half of the split view: the channel pane. Fullscreen and PiP hide it.
     m_leftPanel = new QWidget;
@@ -765,7 +801,8 @@ void MainWindow::buildUi()
         m_videoContainer->osd->syncFromController();
         queueConfigSave();
     });
-    m_watchCol = new WatchColumn(m_videoContainer, m_watchInfo);
+    connect(m_watchInfo, &WatchInfo::multiScreenClicked, this, [this] { setMultiScreen(!m_screens->isDual()); });
+    m_watchCol = new WatchColumn(m_screens, m_watchInfo);
     m_videoContainer->setControlsBelow(true);
 
     // The design's Ambient Live TV: the picture and its controls on the left, the channel pane on the right, both on the room's glow.
@@ -776,6 +813,11 @@ void MainWindow::buildUi()
     m_rootLayout->setSpacing(SPLIT_GAP);
     m_rootLayout->addWidget(m_watchCol, 1);
     m_rootLayout->addWidget(m_leftPanel, 0);
+    new EventHook(split, [this](QEvent *event) {
+        if (event->type() == QEvent::Resize)
+            fitLiveSplit();
+        return false;
+    });
 
     // Live TV's landing page: every category, full page, provider order.
     m_catGrid = new CategoryGrid;
@@ -811,6 +853,9 @@ void MainWindow::buildUi()
     m_gearTrackSep = gearMenu->addSeparator();
     QAction *actPip = gearMenu->addAction(ambient::qicon(QStringLiteral("pip"), 18), QStringLiteral("Picture-in-Picture\tP"));
     connect(actPip, &QAction::triggered, this, [this] { setPipMode(!m_isPip); });
+    m_actMulti = gearMenu->addAction(ambient::qicon(QStringLiteral("multiscreen"), 18), QString());
+    connect(m_actMulti, &QAction::triggered, this, [this] { setMultiScreen(!m_screens->isDual()); });
+    syncMultiAction();
     QAction *actFull = gearMenu->addAction(ambient::qicon(QStringLiteral("fullscreen"), 18), QStringLiteral("Fullscreen\tF"));
     connect(actFull, &QAction::triggered, this, [this] { setFullscreenMode(!m_isFullscreen); });
     QAction *actKeys = gearMenu->addAction(ambient::qicon(QStringLiteral("hotkeys"), 18), QStringLiteral("Keyboard shortcuts"));
@@ -1146,15 +1191,44 @@ void MainWindow::syncLiveChrome()
 {
     // Fullscreen and PiP give the whole page to the video: no channel pane, no info under it, and never the category grid.
     const bool immersive = m_isFullscreen || m_isPip;
+    // Two screens side by side each carry their own controls over the picture, so the info under the video makes way for them.
+    const bool dual = m_screens->isDual();
     m_leftPanel->setVisible(!immersive);
-    m_watchCol->setImmersive(immersive);
-    m_rootLayout->setContentsMargins(immersive ? QMargins() : SPLIT_MARGINS);
-    m_rootLayout->setSpacing(immersive ? 0 : SPLIT_GAP);
-    m_videoContainer->setControlsBelow(!immersive);
-    if (!immersive)
+    m_watchCol->setImmersive(immersive || dual);
+    m_screens->setImmersive(immersive);
+    // Two pictures side by side are as big as the window is wide, so they run from edge to edge and the channels move under them.
+    const bool stacked = dual && !immersive;
+    m_rootLayout->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    m_rootLayout->setStretch(1, stacked ? 1 : 0);
+    m_rootLayout->setContentsMargins(immersive || stacked ? QMargins() : SPLIT_MARGINS);
+    m_rootLayout->setSpacing(immersive || stacked ? 0 : SPLIT_GAP);
+    m_leftPanel->layout()->setContentsMargins(stacked ? DUAL_PANE_MARGINS : QMargins());
+    m_paneHeader->setDirection(stacked ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    m_paneHeader->setSpacing(stacked ? 22 : 0);
+    m_paneHeader->setAlignment(m_backBtn, stacked ? Qt::AlignVCenter : Qt::AlignLeft);
+    m_catBtn->setVisible(!stacked);  // no room on one line: the rows name their category too
+    m_multiClose->setVisible(stacked);
+    fitLiveSplit();
+    m_videoContainer->setControlsBelow(!immersive && !dual);
+    if (!immersive && !dual)
         m_watchInfo->syncPlayer();
     if (immersive)
         m_liveStack->setCurrentWidget(m_liveSplit);
+}
+
+void MainWindow::fitLiveSplit()
+{
+    if (m_screens->isDual() && !m_isFullscreen && !m_isPip) {
+        const QSize room = m_liveSplit->size();
+        m_watchCol->setFixedHeight(qMax(120, qMin(MultiScreen::heightFor(room.width()), room.height() - DUAL_PANE_MIN)));
+        m_leftPanel->setMinimumWidth(0);
+        m_leftPanel->setMaximumWidth(QWIDGETSIZE_MAX);
+        return;
+    }
+    m_watchCol->setMinimumHeight(0);
+    m_watchCol->setMaximumHeight(QWIDGETSIZE_MAX);
+    // The channel pane: about a third of the window, 624 px at 1920, never under 400.
+    m_leftPanel->setFixedWidth(qBound(400, static_cast<int>(width() * 0.325), 624));
 }
 
 void MainWindow::onHomeProfileChosen(const config::Profile &profile)
@@ -1180,8 +1254,11 @@ void MainWindow::onHomeContinue()
 
 void MainWindow::onHomeChannelChosen(const Stream &stream)
 {
-    // Quick launch from the dashboard: recent, favorite or search.
-    playStream(stream);
+    // Quick launch from the dashboard: recent, favorite or search. It goes to the selected screen, like a click in the list.
+    if (m_screens->selected() == 1)
+        playSecond(stream);
+    else
+        playStream(stream);
     if (const std::optional<int> row = rowForStreamId(stream.id))
         m_listChan->setCurrentRow(*row);
     showPlayer();
@@ -1743,6 +1820,7 @@ void MainWindow::syncNeighbours()
         const Stream &s = m_channels.at(*target);
         return {s.num && *s.num != 0 ? QString::number(*s.num) : QString(), cleanOr(s.name)};
     };
+    syncSecondNeighbours();
     if (!row || shownRows().size() < 2) {
         m_watchInfo->setNeighbours({}, {}, {}, {});
         m_videoContainer->osd->setNeighbours({}, {}, {}, {});
@@ -2192,11 +2270,16 @@ void MainWindow::onChannelClicked(QListWidgetItem *item)
     const Stream stream = m_channels.at(row);
     // A double-click delivers clicked, activated and clicked: don't restart the stream the first click just started.
     const double now = monotonic();
-    if (m_lastClickId == stream.id && now - m_lastClickAt < 1.0 && playingLiveId() == stream.id)
+    // With two screens, the selected one takes the channel.
+    const bool second = m_screens->isDual() && m_screens->selected() == 1;
+    if (m_lastClickId == stream.id && now - m_lastClickAt < 1.0 && (second ? secondLiveId() : playingLiveId()) == stream.id)
         return;
     m_lastClickId = stream.id;
     m_lastClickAt = now;
-    playStream(stream);
+    if (second)
+        playSecond(stream);
+    else
+        playStream(stream);
 }
 
 void MainWindow::playStream(const Stream &stream)
@@ -2238,13 +2321,315 @@ void MainWindow::onChannelMenu(const QPoint &pos)
     addHeader(&menu, stream.name, category.isEmpty() ? QStringLiteral("Live channel") : category, stream.num && *stream.num != 0 ? QString::number(*stream.num) : textfmt::initials(stream.name, 2));
     // Drawn icons, never a text star: it isn't in the bundled fonts, and rendered as a tofu box.
     const bool playing = playingLiveId() == stream.id;
-    QAction *play = menu.addAction(ambient::qicon(QStringLiteral("play"), 18), playing ? QStringLiteral("Playing now") : QStringLiteral("Play channel"));
+    const bool dual = m_screens->isDual();
+    QAction *play = menu.addAction(ambient::qicon(QStringLiteral("play"), 18),
+                                   playing ? (dual ? QStringLiteral("On the left screen") : QStringLiteral("Playing now"))
+                                           : (dual ? QStringLiteral("Play on the left screen") : QStringLiteral("Play channel")));
     play->setEnabled(!playing);
-    connect(play, &QAction::triggered, this, [this, stream] { playStream(stream); });
+    connect(play, &QAction::triggered, this, [this, stream] {
+        playStream(stream);
+        m_screens->setSelected(0);
+    });
+    const bool onSecond = dual && secondLiveId() == stream.id;
+    QAction *side = menu.addAction(ambient::qicon(QStringLiteral("multiscreen"), 18),
+                                   onSecond ? QStringLiteral("On the right screen") : (dual ? QStringLiteral("Play on the right screen") : QStringLiteral("Watch side by side")));
+    side->setEnabled(!onSecond);
+    connect(side, &QAction::triggered, this, [this, stream] {
+        playSecond(stream);
+        m_screens->setSelected(1);
+    });
     QAction *action = isFav ? menu.addAction(ambient::qicon(QStringLiteral("favorite_on"), 18), QStringLiteral("Remove from Favorites"))
                             : menu.addAction(ambient::qicon(QStringLiteral("favorite"), 18), QStringLiteral("Add to Favorites"));
     connect(action, &QAction::triggered, this, [this, stream] { toggleFavorite(stream); });
     menu.exec(m_listChan->viewport()->mapToGlobal(pos));
+}
+
+// ---------------------------------------------------------------------------- multi-screen --- //
+void MainWindow::ensureSecondScreen()
+{
+    if (m_container2)
+        return;
+    // Made on first use: a second decoder and video output cost nothing until then.
+    m_prefs2 = m_config->player;
+    m_video2 = new MpvGlWidget(buildMpvOptions(m_prefs2));
+    m_controller2 = new PlayerController(m_video2->mpv(), &m_prefs2, this);
+    m_container2 = new VideoContainer(m_video2, m_controller2);
+    m_container2->setSharing(true);
+    m_container2->setFocusPolicy(Qt::StrongFocus);
+    m_container2->setIdle(true, QStringLiteral("Pick a second channel"), QStringLiteral("Click one in the list, or drag it here"));
+    connect(m_container2, &VideoContainer::fullscreenRequested, this, [this] { setFullscreenMode(!m_isFullscreen); });
+    connect(m_container2, &VideoContainer::skipBackRequested, this, [this] { zapSecond(-1); });
+    connect(m_container2, &VideoContainer::skipForwardRequested, this, [this] { zapSecond(1); });
+    // mpv needs the video output before it opens a stream: a channel picked before the screen is first drawn waits here.
+    connect(m_video2, &MpvGlWidget::renderReady, this, [this] {
+        if (m_pending2 && m_screens->isDual())
+            playSecond(*m_pending2);
+    });
+    connect(m_controller2, &PlayerController::stateChanged, this, [this](const QString &message) {
+        if (message.startsWith(QLatin1String("Failed to load ")))
+            m_container2->clearStatus();
+    });
+    // A refusal is most likely the account's limit, which more tries won't change: say so after two rather than seven.
+    connect(m_controller2->watchdog(), &ReconnectWatchdog::reconnecting, this, [this, usual = m_controller2->watchdog()->maxAttempts()] {
+        m_controller2->watchdog()->setMaxAttempts(secondRefused() ? 2 : usual);
+    });
+    // After the container's own connection, so this panel's text wins.
+    connect(m_controller2->watchdog(), &ReconnectWatchdog::failed, this, &MainWindow::onSecondFailed);
+
+    auto *menu = new QMenu(this);
+    menu->setMinimumWidth(290);
+    m_gearHeader2 = addHeader(menu, QString()).second;
+    m_actReload2 = menu->addAction(ambient::qicon(QStringLiteral("reload"), 18), QStringLiteral("Reload channel"));
+    connect(m_actReload2, &QAction::triggered, this, [this] { m_controller2->retry(); });
+    m_actSwap = menu->addAction(ambient::qicon(QStringLiteral("multiscreen"), 18), QStringLiteral("Swap the screens"));
+    connect(m_actSwap, &QAction::triggered, this, &MainWindow::swapScreens);
+    menu->addSeparator();
+    QAction *close = menu->addAction(ambient::qicon(QStringLiteral("close"), 18), QStringLiteral("Close this screen\tS"));
+    connect(close, &QAction::triggered, this, [this] { setMultiScreen(false); });
+    connect(menu, &QMenu::aboutToShow, this, &MainWindow::syncSecondGearMenu);
+    m_container2->gearBtn->setMenu(menu);
+    m_screens->setSecond(m_container2);
+}
+
+void MainWindow::setMultiScreen(bool on)
+{
+    if (on == m_screens->isDual())
+        return;
+    if (on) {
+        if (m_isPip)
+            setPipMode(false);
+        ensureSecondScreen();
+        m_container2->setFullscreen(m_isFullscreen);
+        m_screens->setDual(true);
+        m_screens->setSelected(1);  // the next channel picked fills the new screen
+    } else {
+        m_pending2.reset();
+        m_secondNowTarget = 0;
+        m_controller2->stop();
+        m_screens->setDual(false);
+    }
+    m_videoContainer->setSharing(on);
+    syncLiveChrome();
+    syncMultiAction();
+    m_listChan->viewport()->update();
+    if (!on)
+        return;
+    m_videoContainer->showOsd();
+    const std::optional<qint64> limit = m_userInfo ? jsonutil::toInt((*m_userInfo)[QLatin1String("max_connections")]) : std::nullopt;
+    if (limit == 1)
+        notify(QStringLiteral("Your account allows one stream at a time, so a second channel may not play."), 8000, QStringLiteral("warning"));
+}
+
+void MainWindow::syncMultiAction()
+{
+    m_actMulti->setText(m_screens->isDual() ? QStringLiteral("Close the second screen\tS") : QStringLiteral("Multi-screen\tS"));
+}
+
+void MainWindow::syncSecondGearMenu()
+{
+    const std::optional<Stream> &current = m_controller2->currentStream();
+    if (current) {
+        const bool numbered = current->num && *current->num != 0;
+        m_gearHeader2->set(current->name, QStringLiteral("Second screen"), numbered ? QString::number(*current->num) : textfmt::initials(current->name, 2));
+    }
+    m_actReload2->setEnabled(current.has_value());
+    m_actSwap->setEnabled(current && m_controller->currentStream());
+}
+
+std::optional<qint64> MainWindow::secondLiveId() const
+{
+    if (!m_controller2 || !m_controller2->currentStream())
+        return std::nullopt;
+    return m_controller2->currentStream()->id;
+}
+
+PlayerController *MainWindow::activeController() const
+{
+    return m_screens->selected() == 1 ? m_controller2 : m_controller;
+}
+
+VideoContainer *MainWindow::activeContainer() const
+{
+    return m_screens->selected() == 1 ? m_container2 : m_videoContainer;
+}
+
+void MainWindow::playSecond(const Stream &stream)
+{
+    if (stream.kind != QLatin1String("live"))
+        return;  // see playStream
+    setMultiScreen(true);
+    if (!m_video2->hasRenderContext()) {
+        m_pending2 = stream;
+        return;
+    }
+    m_pending2.reset();
+    const QString format = m_hlsFallbackIds.contains(stream.id) ? QStringLiteral("m3u8") : m_streamFormat;
+    m_controller2->load(stream, m_client->buildUrl(stream, format));
+    recordRecent(stream);
+    syncSecondNeighbours();
+    fetchSecondNowPlaying(stream);
+    m_listChan->viewport()->update();
+}
+
+void MainWindow::fetchSecondNowPlaying(const Stream &stream)
+{
+    const qint64 id = stream.id;
+    m_secondNowTarget = id;
+    if (!stream.icon.isEmpty()) {
+        loadCardLogo(
+            stream.icon,
+            [this, id](const QPixmap &pixmap) {
+                if (secondLiveId() == id) {
+                    m_container2->nowPlaying->setLogo(pixmap);
+                    m_container2->channelLabel->setLogo(pixmap);
+                }
+            },
+            ART_PRIORITY);
+    }
+    const std::shared_ptr<xtream::XtreamClient> client = m_client;
+    workers::runAsync(
+        this, [client, id] { return client->getShortEpg(id, 4); },
+        [this, id](const QJsonArray &listings) {
+            if (m_secondNowTarget != id || secondLiveId() != id)
+                return;
+            const NowProgramme programme = nowProgramme(listings);
+            m_container2->nowPlaying->setProgram(programme.title, programme.start, programme.end, programme.fraction);
+        },
+        [](const std::exception_ptr &) {});
+}
+
+void MainWindow::zapSecond(int delta)
+{
+    if (m_channels.isEmpty())
+        return;
+    const std::optional<qint64> playing = secondLiveId();
+    std::optional<int> row = playing ? rowForStreamId(*playing) : std::nullopt;
+    if (!row)
+        row = m_listChan->currentRow();
+    const std::optional<int> target = stepRow(row, delta, true);
+    if (!target || *target < 0 || *target >= m_channels.size())
+        return;
+    m_listChan->setCurrentRow(*target);
+    m_listChan->scrollToItem(m_listChan->item(*target));
+    playSecond(m_channels.at(*target));
+}
+
+void MainWindow::syncSecondNeighbours()
+{
+    if (!m_container2)
+        return;
+    const std::optional<qint64> playing = secondLiveId();
+    const std::optional<int> row = playing ? rowForStreamId(*playing) : std::nullopt;
+    if (!row || shownRows().size() < 2) {
+        m_container2->osd->setNeighbours({}, {}, {}, {});
+        return;
+    }
+    const auto at = [this](std::optional<int> target) -> std::pair<QString, QString> {
+        if (!target || *target < 0 || *target >= m_channels.size())
+            return {};
+        const Stream &s = m_channels.at(*target);
+        return {s.num && *s.num != 0 ? QString::number(*s.num) : QString(), cleanOr(s.name)};
+    };
+    const auto [prevNum, prevName] = at(stepRow(row, -1, true));
+    const auto [nextNum, nextName] = at(stepRow(row, 1, true));
+    m_container2->osd->setNeighbours(prevNum, prevName, nextNum, nextName);
+}
+
+bool MainWindow::secondRefused() const
+{
+    return m_controller2->lastError().startsWith(QLatin1String("The server refused the connection"));  // describeLoadError's words
+}
+
+void MainWindow::onSecondFailed()
+{
+    // The usual reason a second stream is refused while the first plays is the account's limit: say so.
+    if (secondRefused())
+        m_container2->reconnect->showFailed(QStringLiteral("Second stream refused"),
+                                            QStringLiteral("Your account may not allow two streams at a time. Close this screen, or ask your provider for another connection."));
+}
+
+void MainWindow::onStreamDropped(qint64 id, int screen)
+{
+    const std::optional<int> row = rowForStreamId(id);
+    if (!row || *row >= m_channels.size())
+        return;
+    const Stream stream = m_channels.at(*row);
+    if (screen == 1)
+        playSecond(stream);
+    else
+        playStream(stream);
+    m_screens->setSelected(screen);
+}
+
+void MainWindow::swapScreens()
+{
+    const std::optional<Stream> left = m_controller->currentStream();
+    const std::optional<Stream> right = m_controller2->currentStream();
+    if (!left || !right)
+        return;
+    playStream(*right);
+    playSecond(*left);
+}
+
+// A press on a row that moves far enough becomes a drag. Moves before that are eaten, or the list would drag its selection along.
+bool MainWindow::onChannelListMouse(QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        m_dragStart.reset();
+        if (event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+            if (QListWidgetItem *item = m_listChan->itemAt(mouse->position().toPoint())) {
+                m_dragStart = mouse->position().toPoint();
+                m_dragRow = m_listChan->row(item);
+            }
+        }
+        return false;
+    }
+    if (event->type() != QEvent::MouseMove || !m_dragStart)
+        return false;
+    auto *mouse = static_cast<QMouseEvent *>(event);
+    if (!(mouse->buttons() & Qt::LeftButton)) {
+        m_dragStart.reset();
+        return false;
+    }
+    if ((mouse->position().toPoint() - *m_dragStart).manhattanLength() >= QApplication::startDragDistance()) {
+        m_dragStart.reset();
+        startChannelDrag(m_dragRow);
+    }
+    return true;
+}
+
+void MainWindow::startChannelDrag(int row)
+{
+    if (row < 0 || row >= m_channels.size())
+        return;
+    const Stream stream = m_channels.at(row);
+    auto *mime = new QMimeData;
+    mime->setData(QLatin1String(MultiScreen::MIME_STREAM), QByteArray::number(stream.id));
+    // The channel's name on a dark pill follows the cursor.
+    const QFont font = theme::font(14, 600);
+    const QFontMetrics metrics(font);
+    const QString name = metrics.elidedText(cleanOr(stream.name), Qt::ElideRight, 240);
+    const QSize size(metrics.horizontalAdvance(name) + 32, 36);
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pill(size * dpr);
+    pill.setDevicePixelRatio(dpr);
+    pill.fill(Qt::transparent);
+    {
+        QPainter p(&pill);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QColor(255, 255, 255, 60));
+        p.setBrush(QColor(20, 20, 24, 235));
+        p.drawRoundedRect(QRectF(0.5, 0.5, size.width() - 1, size.height() - 1), 17, 17);
+        p.setPen(Qt::white);
+        p.setFont(font);
+        p.drawText(QRect(QPoint(), size), Qt::AlignCenter, name);
+    }
+    auto *drag = new QDrag(m_listChan);
+    drag->setMimeData(mime);
+    drag->setPixmap(pill);
+    drag->setHotSpot(QPoint(16, 18));
+    drag->exec(Qt::CopyAction);
 }
 
 void MainWindow::toggleFavorite(const Stream &stream)
@@ -2630,6 +3015,7 @@ void MainWindow::invalidateProviderState()
     workers::clearImageQueue();  // queued logos belong to the old provider
     resetChannelList();
     ++m_channelGeneration;  // invalidates any in-flight stream fetches
+    setMultiScreen(false);  // the second screen's channel belongs to the old account
     m_videoContainer->osd->setChannelName({});
 }
 
@@ -2853,7 +3239,8 @@ void MainWindow::setStatus(const QString &message)
 void MainWindow::notify(const QString &text, int msec, const QString &icon)
 {
     // A brief notice: the video's toast while the player's on screen, else a floating window-level notice over the current page.
-    if (m_videoContainer->isVisible() && !m_isPip) {
+    // Beside a second screen the video is too small for it, so there it's the window's too, except full screen.
+    if (m_videoContainer->isVisible() && !m_isPip && (!m_screens->isDual() || m_isFullscreen)) {
         m_notice->hide();
         m_videoContainer->toast->flash(text, msec, icon);
         return;
@@ -3214,8 +3601,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
     layoutEdgeGrips();
     if (m_notice->isVisible())
         placeNotice();
-    // The channel pane: about a third of the window, 624 px at 1920, never under 400.
-    m_leftPanel->setFixedWidth(qBound(400, static_cast<int>(width() * 0.325), 624));
+    fitLiveSplit();
     scheduleVisibleRefresh();  // a taller window may reveal new rows
 }
 
@@ -3234,6 +3620,8 @@ void MainWindow::setFullscreenMode(bool on)
     m_home->setChromeVisible(!on);
     syncLiveChrome();
     m_videoContainer->setFullscreen(on);
+    if (m_container2)
+        m_container2->setFullscreen(on);
     layoutEdgeGrips();
     if (on) {
         m_preFsOsMax = osMaximized();
@@ -3255,6 +3643,8 @@ void MainWindow::setPipMode(bool on)
         return;
     if (on && m_isFullscreen)
         setFullscreenMode(false);
+    if (on && m_screens->isDual())
+        setMultiScreen(false);  // Picture-in-Picture floats one screen: the left one
     if (on)
         m_home->showLive();
     m_isPip = on;
@@ -3331,27 +3721,37 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         QMainWindow::keyPressEvent(event);
         return;
     }
-    OsdBar *osd = m_videoContainer->osd;
+    // With two screens the keys act on the selected one. Only the first screen's preferences are saved.
+    PlayerController *controller = activeController();
+    const bool first = controller == m_controller;
+    OsdBar *osd = activeContainer()->osd;
     if (key == Qt::Key_Space) {
-        m_controller->togglePause();
+        controller->togglePause();
         osd->syncFromController();
         m_watchInfo->syncPlayer();
     } else if (key == Qt::Key_F) {
         setFullscreenMode(!m_isFullscreen);
     } else if (key == Qt::Key_P) {
         setPipMode(!m_isPip);
+    } else if (key == Qt::Key_S) {
+        setMultiScreen(!m_screens->isDual());
     } else if (key == Qt::Key_M) {
-        m_controller->toggleMute();
+        controller->toggleMute();
         osd->syncFromController();
         m_watchInfo->syncPlayer();
-        queueConfigSave();
+        if (first)
+            queueConfigSave();
     } else if (key == Qt::Key_Up || key == Qt::Key_Down) {
-        zap(key == Qt::Key_Up ? -1 : 1);
+        if (first)
+            zap(key == Qt::Key_Up ? -1 : 1);
+        else
+            zapSecond(key == Qt::Key_Up ? -1 : 1);
     } else if (key == Qt::Key_Plus || key == Qt::Key_Equal || key == Qt::Key_Minus) {
-        m_controller->glideVolume(key == Qt::Key_Minus ? -5 : 5);  // through every level: volumeGlided shows each
+        controller->glideVolume(key == Qt::Key_Minus ? -5 : 5);  // through every level: volumeGlided shows each
         osd->syncFromController();
         m_watchInfo->syncPlayer();
-        queueConfigSave();
+        if (first)
+            queueConfigSave();
     } else {
         QMainWindow::keyPressEvent(event);
         return;
@@ -3503,6 +3903,10 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // Tear down playback cleanly: the render context before mpv.
     m_controller->stop();
     m_videoWidget->shutdown();
+    if (m_controller2) {
+        m_controller2->stop();
+        m_video2->shutdown();
+    }
     m_client->close();
     m_iconSession->close();
     QMainWindow::closeEvent(event);

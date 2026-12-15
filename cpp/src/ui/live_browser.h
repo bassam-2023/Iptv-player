@@ -248,6 +248,7 @@ signals:
     void favoriteClicked();
     void fullscreenClicked();
     void pipClicked();
+    void multiScreenClicked();
     void menuClicked();
     void zapRequested(int delta);
     void playerChanged();  // the user changed volume, mute or low latency here: worth saving
@@ -293,6 +294,7 @@ private:
     QLabel *m_fps = nullptr;
     QLabel *m_clock = nullptr;
     QAbstractButton *m_pipBtn = nullptr;
+    QAbstractButton *m_multiBtn = nullptr;
     QAbstractButton *m_fsBtn = nullptr;
     QAbstractButton *m_menuBtn = nullptr;
     QLabel *m_titleLabel = nullptr;

@@ -203,7 +203,7 @@ void ChannelDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     const QPixmap logo = m_hooks.logoAt(index.row());
     const bool selected = option.state & QStyle::State_Selected;
     const bool hover = option.state & QStyle::State_MouseOver;
-    const bool playing = stream && stream->id == m_hooks.playingId();
+    const bool playing = stream && isPlaying(stream->id);
     const bool fav = stream && m_hooks.isFav(stream->id);
     const Fonts &fonts = fontSet(option.font);
     // With no guide the row has two lines, centred like the design's: the name and the category drop by half the missing line.
@@ -326,7 +326,7 @@ bool ChannelDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, cons
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
             const Stream *stream = m_hooks.streamAt(index.row());
-            const bool onStar = stream && stream->id != m_hooks.playingId() && (option.state & QStyle::State_MouseOver) && starRect(option.rect).contains(mouse->position());
+            const bool onStar = stream && !isPlaying(stream->id) && (option.state & QStyle::State_MouseOver) && starRect(option.rect).contains(mouse->position());
             if (type == QEvent::MouseButtonPress) {
                 m_starHitRow = onStar ? index.row() : -1;
                 return onStar;

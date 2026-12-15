@@ -132,16 +132,33 @@ std::optional<double> MpvClient::timePos() const
     return m_props.timePos;
 }
 
+namespace {
+// FFmpeg has one log for the whole process and mpv hands it to the first player alone, so a second player's "HTTP error 403" arrives on
+// the first one's client. Its network errors are therefore kept for every client. Two loads failing at the same moment could swap
+// reasons; a retry then sets them right.
+QMutex ffmpegHintLock;
+QString ffmpegHint;
+}  // namespace
+
 QString MpvClient::netHint() const
 {
-    QMutexLocker guard(&m_lock);
-    return m_netHint;
+    {
+        QMutexLocker guard(&m_lock);
+        if (!m_netHint.isEmpty())
+            return m_netHint;
+    }
+    QMutexLocker guard(&ffmpegHintLock);
+    return ffmpegHint;
 }
 
 void MpvClient::clearNetHint()
 {
-    QMutexLocker guard(&m_lock);
-    m_netHint.clear();
+    {
+        QMutexLocker guard(&m_lock);
+        m_netHint.clear();
+    }
+    QMutexLocker guard(&ffmpegHintLock);
+    ffmpegHint.clear();
 }
 
 void MpvClient::setProperty(const char *name, const QByteArray &value)
@@ -308,8 +325,13 @@ void MpvClient::handleLogMessage(const mpv_event_log_message &message)
     const QString low = text.toLower();
     for (const char *token : {"http error", "server returned", "connection refused", "timed out", "failed to resolve", "unreachable"}) {
         if (low.contains(QLatin1String(token))) {
-            QMutexLocker guard(&m_lock);
-            m_netHint = text;
+            if (QByteArray(message.prefix).startsWith("ffmpeg")) {
+                QMutexLocker guard(&ffmpegHintLock);
+                ffmpegHint = text;
+            } else {
+                QMutexLocker guard(&m_lock);
+                m_netHint = text;
+            }
             return;
         }
     }

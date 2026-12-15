@@ -7,7 +7,7 @@
 
 #define MyAppName "IPTV Player"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.1"
+  #define MyAppVersion "3.0.2"
 #endif
 #define MyAppExe "IPTVPlayer.exe"
 #define MyAppPublisher "bassam-2023"

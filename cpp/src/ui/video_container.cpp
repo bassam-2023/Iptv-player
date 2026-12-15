@@ -485,8 +485,10 @@ void OsdBar::refit()
         {"lowlat", btnLowLat->sizeHint().width() + sp, true},
         {"vol", volume->width() + sp - muteW, true},  // dropping it brings the mute key
         {"keys", m_keys->sizeHint().width() + sp, true},
-        {"pip", btnPip->sizeHint().width() + m_ends->spacing(), true},
+        {"pip", btnPip->sizeHint().width() + m_ends->spacing(), !m_sharing},
     };
+    if (m_sharing)
+        std::swap(tiers[4], tiers[5]);  // the channel keys go before the volume
     const auto tier = [&tiers](const char *key) -> Tier & {
         for (Tier &t : tiers)
             if (qstrcmp(t.key, key) == 0)
@@ -521,6 +523,12 @@ void OsdBar::refit()
     btnMute->setVisible(!tier("vol").shown);
     m_keys->setVisible(tier("keys").shown);
     btnPip->setVisible(tier("pip").shown);
+}
+
+void OsdBar::setSharing(bool on)
+{
+    m_sharing = on;
+    refit();
 }
 
 void OsdBar::refreshPause(bool paused)
@@ -1498,10 +1506,12 @@ int VideoContainer::edge() const
 
 void VideoContainer::placeOsd()
 {
-    osd->setTiny(m_pip && width() < 300);
+    const bool pill = m_pip || crowded();
+    osd->setCompact(pill);
+    osd->setTiny(pill && width() < 300);
     const QSize hint = osd->sizeHint();
     const int barH = hint.height();
-    if (m_pip) {
+    if (pill) {
         // A pill of four keys, centred near the foot of the little window: 12 up, 6 at the smallest.
         const int w = qMin(width(), hint.width());
         osd->setGeometry((width() - w) / 2, height() - barH - (width() < 300 ? 6 : 12), w, barH);
@@ -1517,7 +1527,7 @@ void VideoContainer::placeOsd()
 void VideoContainer::placeGear()
 {
     // The key's face sits at the inset; its widget keeps RING px around the face for the hover halo.
-    const int m = edge();
+    const int m = crowded() ? 2 : edge();  // clear of the small keys under it
     gearBtn->move(width() - gearBtn->width() - m + ambient::FacePushButton::RING, m - ambient::FacePushButton::RING);
 }
 
@@ -1652,7 +1662,7 @@ void VideoContainer::syncBadges()
     badges->move(x, gearBtn->y() + (gearBtn->height() - badges->height()) / 2);
     const bool besideCard = x > nowPlaying->geometry().right() + 16;
     const bool hasContent = badges->hasKey() && (badges->resBadge()->isVisibleTo(badges) || badges->fpsBadge()->isVisibleTo(badges));
-    const bool want = gearBtn->isVisible() && (nowPlaying->isHidden() || besideCard) && hasContent;
+    const bool want = !crowded() && gearBtn->isVisible() && (nowPlaying->isHidden() || besideCard) && hasContent;
     if (want != badges->isVisible())
         badges->setVisible(want);
     if (want)
@@ -1800,6 +1810,14 @@ void VideoContainer::setPip(bool on)
     showOsd();
     // showOsd only restacks on a hidden-to-shown transition, and the OSD is usually already up, so bring the card and gear back explicitly.
     revealOverlays();
+}
+
+void VideoContainer::setSharing(bool on)
+{
+    m_sharing = on;
+    osd->setSharing(on);
+    placeOsd();
+    syncBadges();
 }
 
 double VideoContainer::pipAspect() const

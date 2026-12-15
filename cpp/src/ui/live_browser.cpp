@@ -1298,10 +1298,12 @@ WatchInfo::WatchInfo(PlayerController *controller, QWidget *parent) : QWidget(pa
         row->addWidget(button);
         return button;
     };
+    m_multiBtn = face(QStringLiteral("multiscreen"), QStringLiteral("Multi-screen: watch two channels side by side (S)"));
     m_pipBtn = face(QStringLiteral("pip"), QStringLiteral("Picture-in-Picture (P)"));
     m_fsBtn = face(QStringLiteral("fullscreen"), QStringLiteral("Fullscreen (F)"));
     m_menuBtn = face(QStringLiteral("player_menu"), QStringLiteral("Player menu"));
     row->addSpacing(-ambient::FaceButton::RING);
+    connect(m_multiBtn, &QAbstractButton::clicked, this, &WatchInfo::multiScreenClicked);
     connect(m_pipBtn, &QAbstractButton::clicked, this, &WatchInfo::pipClicked);
     connect(m_fsBtn, &QAbstractButton::clicked, this, &WatchInfo::fullscreenClicked);
     connect(m_menuBtn, &QAbstractButton::clicked, this, &WatchInfo::menuClicked);
@@ -1594,7 +1596,7 @@ void WatchInfo::fitControls()
     const int avail = width();
     const int keysFull = m_keysBox->sizeHint().width() - m_prev->minimumWidth() + KEY_W;
     const int keysNarrow = keysFull - KEY_W + KEY_W_NARROW;
-    const int fixed = m_play->sizeHint().width() + m_pipBtn->sizeHint().width() + m_fsBtn->sizeHint().width() + m_menuBtn->sizeHint().width() -
+    const int fixed = m_play->sizeHint().width() + m_multiBtn->sizeHint().width() + m_pipBtn->sizeHint().width() + m_fsBtn->sizeHint().width() + m_menuBtn->sizeHint().width() -
                       ambient::FaceButton::RING;
     bool format = true, delay = true, narrow = false, clock = true, lowLat = true, volume = true, keys = true;
     const auto need = [&] {

@@ -99,7 +99,7 @@ int main(int argc, char **argv)
                        || qstrcmp(argv[1], "mpvinfo") == 0))
         return benchPlayer(argc, argv);
     if (argc >= 2 && (qstrcmp(argv[1], "scroll") == 0 || qstrcmp(argv[1], "scrollapp") == 0 || qstrcmp(argv[1], "soakapp") == 0 || qstrcmp(argv[1], "osdapp") == 0 || qstrcmp(argv[1], "check") == 0
-                       || qstrcmp(argv[1], "snap") == 0))
+                       || qstrcmp(argv[1], "snap") == 0 || qstrcmp(argv[1], "multiapp") == 0))
         return benchScroll(argc, argv);
     if (argc >= 2 && qstrcmp(argv[1], "shots") == 0)
         return benchShots(argc, argv);

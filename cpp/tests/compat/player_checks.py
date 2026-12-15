@@ -7,6 +7,7 @@
     python tests/compat/player_checks.py soakapp MIN  the real window for a long time: memory, GDI and USER objects stay flat
     python tests/compat/player_checks.py survives   rapid switches, window rebuild, minimized, pause, stop
     python tests/compat/player_checks.py osd        no full-area repaints under the OSD over playing 4K video
+    python tests/compat/player_checks.py multi      multi-screen: two live streams side by side in the real window
     python tests/compat/player_checks.py handles MIN  handles over time, with the small and the stock libmpv
     python tests/compat/player_checks.py zap        channel switching on the stand-in, against fixed limits
 
@@ -222,6 +223,22 @@ def run_osd():
     check("no full-area repaints under the OSD", cpp.get("osd_full_area_repaints_per_s") == 0, str(cpp.get("osd_full_area_repaints_per_s")))
 
 
+def run_multi():
+    """Multi-screen on the real window: both screens play, the keys, clicks and drops reach the right one, and a refusal is explained.
+    Its photographs stay in OUT/multi."""
+    from local_provider import MODE_HTTP, LocalProvider
+
+    shots = os.path.join(OUT, "multi")
+    os.makedirs(shots, exist_ok=True)
+    env = dict(bench_env(temp_root()), IPTV_ASSETS_DIR=os.path.join(CPP, "assets"))
+    refused = next(sid for sid, status in MODE_HTTP.items() if status == 403)
+    with LocalProvider() as lp:
+        r = subprocess.run([BENCH, "multiapp", shots, "--base", lp.base, "--refused", str(refused)], env=env, cwd=CPP, timeout=240,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(r.stdout, flush=True)
+    check("multi-screen", r.returncode == 0, f"exit {r.returncode}")
+
+
 def run_handles(minutes):
     """Handles over time with each libmpv, side by side. The earlier Python player measured about 1.7 per start the same way."""
     from local_provider import LocalProvider
@@ -335,6 +352,8 @@ def main():
         run_zap()
     elif what == "osd":
         run_osd()
+    elif what == "multi":
+        run_multi()
     elif what == "soakapp":
         run_soak_app(int(sys.argv[2]) if len(sys.argv) > 2 else 10)
     elif what == "handles":

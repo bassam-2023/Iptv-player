@@ -87,7 +87,7 @@ QString describeLoadError(const QString &fileError, const QString &netHint)
     };
     if (hint.contains(QLatin1String("404")))
         return QStringLiteral("This channel isn't available on the server (404 Not Found).");
-    if (hintHasAny({"401", "403", "406", "509", "456", "458"}))
+    if (hintHasAny({"401", "403", "406", "429", "509", "512", "456", "458"}))
         return QStringLiteral("The server refused the connection. Your account may be in use on another device, or the subscription may have expired.");
     if (hintHasAny({"refused", "timed out", "timeout", "resolve", "unreachable"}))
         return QStringLiteral("Couldn't reach the server. Check your connection and try again.");

@@ -12,6 +12,7 @@
 #include "ui/video_container.h"
 #include "player/gl_widget.h"
 #include "ui/live_browser.h"
+#include "ui/multi_screen.h"
 #include "ui/motion.h"
 #include "ui/textfmt.h"
 #include "ui/theme.h"
@@ -23,6 +24,8 @@
 #include <QApplication>
 #include <QBackingStore>
 #include <QCursor>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -1583,6 +1586,129 @@ int snapChecks()
     return code;
 }
 
+// Multi-screen on the real window with two live streams from the stand-in: opening, picking, both playing, the keys, drops, the
+// provider's refusal, fullscreen's layout and closing. Photographs go to the folder OUT. No real drag: it would take the user's mouse.
+int multiApp(int argc, char **argv)
+{
+    const QDir out(QString::fromLocal8Bit(argv[2]));
+    const QString base = argValue(argc, argv, "--base", {});
+    config::Config cfg = config::loadConfig();
+    config::Profile profile{QStringLiteral("Bench"), base, QStringLiteral("u"), QStringLiteral("p")};
+    config::saveProfiles({profile});
+    cfg.state.activeProfile = profile.name;
+    cfg.state.lastStreamId = 0;
+    cfg.player.mute = true;
+    auto client = std::make_shared<xtream::XtreamClient>(base, profile.username, profile.password);
+    MainWindow w(&cfg, client);
+    w.resize(1600, 900);
+    w.move(0, 0);
+    hideClipped(&w);
+    spin(800);
+    w.showCategories();
+    w.openCategory(QStringLiteral("665"));
+    waitFor([&] { return w.channelList()->count() > 4; }, 15000);
+    w.showPlayer();
+    spin(300);
+
+    const auto shot = [&](const char *name) { w.grab().save(out.filePath(QString::fromLatin1(name) + QStringLiteral(".png"))); };
+    const auto key = [&](int k, const QString &text = {}) {
+        QKeyEvent press(QEvent::KeyPress, k, Qt::NoModifier, text);
+        QApplication::sendEvent(&w, &press);
+    };
+    const auto click = [](QWidget *on, const QPoint &at) {
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent e(type, at, on->mapToGlobal(QPointF(at)), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(on, &e);
+        }
+    };
+    const auto clickRow = [&](int row) { click(w.channelList()->viewport(), w.channelList()->visualItemRect(w.channelList()->item(row)).center()); };
+    const auto drop = [&](qint64 id, const QPoint &at) {
+        QMimeData mime;
+        mime.setData(QLatin1String(MultiScreen::MIME_STREAM), QByteArray::number(id));
+        QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(w.multiScreen(), &enter);
+        QDropEvent e(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(w.multiScreen(), &e);
+        spin(50);
+        return enter.isAccepted() && e.isAccepted();
+    };
+    const auto idOf = [](PlayerController *c) { return c && c->currentStream() ? c->currentStream()->id : qint64(0); };
+    const auto rowId = [&](int row) { return w.channels().at(row).id; };
+    MultiScreen *screens = w.multiScreen();
+
+    check("one screen to start, filling the area", !screens->isDual() && w.videoContainer()->geometry() == screens->rect() && !w.secondController());
+    clickRow(0);
+    check("a click plays on the only screen", idOf(w.controller()) == rowId(0));
+    check("the left screen plays", waitFor([&] { return w.controller()->hasStarted(); }, 15000));
+
+    key(Qt::Key_S, QStringLiteral("s"));
+    spin(400);
+    check("S opens the second screen, selected", screens->isDual() && screens->selected() == 1 && w.secondContainer()->isVisible());
+    const QRect a = screens->slotRect(0), b = screens->slotRect(1);
+    check("equal halves, side by side", a.size() == b.size() && a.right() < b.left() && a.top() == b.top() && screens->rect().contains(a) && screens->rect().contains(b));
+    check("the two screens fill the window's width", screens->width() == w.width() && b.right() - a.left() + 1 >= w.width() - 4, QString::number(b.right() - a.left() + 1));
+    check("the channels are under them", w.channelList()->mapTo(&w, QPoint()).y() > screens->mapTo(&w, QPoint(0, screens->height())).y() && w.channelList()->viewport()->height() > 150);
+    shot("1_second_empty");
+    clickRow(2);
+    check("the next click fills the second screen", idOf(w.secondController()) == rowId(2) && idOf(w.controller()) == rowId(0));
+    check("the right screen plays", waitFor([&] { return w.secondController()->hasStarted(); }, 15000));
+    const QImage l1 = w.videoWidget()->grabFramebuffer(), r1 = w.secondContainer()->video->grabFramebuffer();
+    spin(1500);
+    const QImage l2 = w.videoWidget()->grabFramebuffer(), r2 = w.secondContainer()->video->grabFramebuffer();
+    check("both pictures move at once", l1 != l2 && r1 != r2);
+    check("neither shows an error", w.videoContainer()->reconnect->mode() == ReconnectOverlay::Mode::Hidden && w.secondContainer()->reconnect->mode() == ReconnectOverlay::Mode::Hidden);
+    w.videoContainer()->showOsd();
+    w.secondContainer()->showOsd();
+    check("each screen has its own volume", w.videoContainer()->osd->volume->isVisible() && w.secondContainer()->osd->volume->isVisible());
+    shot("2_both_playing");
+
+    const int leftVolume = w.controller()->volume(), rightVolume = w.secondController()->volume();
+    key(Qt::Key_Minus);
+    spin(300);
+    check("the volume keys move only the selected screen", w.controller()->volume() == leftVolume && w.secondController()->volume() == rightVolume - 5);
+    check("the second volume isn't saved", cfg.player.volume == leftVolume);
+    key(Qt::Key_Down);
+    check("Down changes the selected screen's channel", idOf(w.secondController()) == rowId(3) && idOf(w.controller()) == rowId(0));
+    click(w.videoWidget(), QPoint(20, 20));
+    check("a press on the left screen selects it", screens->selected() == 0);
+    clickRow(1);
+    check("a click then goes left", idOf(w.controller()) == rowId(1) && idOf(w.secondController()) == rowId(3));
+    check("a drop on the right screen plays there", drop(rowId(4), b.center()) && idOf(w.secondController()) == rowId(4) && screens->selected() == 1);
+
+    screens->setImmersive(true);
+    spin(100);
+    const QRect fa = screens->slotRect(0), fb = screens->slotRect(1);
+    check("fullscreen's layout: the halves touch", fb.left() == fa.right() + 1 && fa.height() <= screens->height());
+    screens->setImmersive(false);
+
+    Stream refused = w.channels().at(0);
+    refused.id = argValue(argc, argv, "--refused", {}).toLongLong();
+    w.playSecond(refused);
+    const bool gaveUp = waitFor([&] { return w.secondContainer()->reconnect->mode() == ReconnectOverlay::Mode::Failed; }, 30000);
+    check("a refused second stream says why, within 30 s", gaveUp && w.secondContainer()->reconnect->label->text() == QLatin1String("Second stream refused"), w.secondContainer()->reconnect->label->text() + QLatin1Char('/') + w.secondController()->lastError());
+    shot("3_refused");
+
+    key(Qt::Key_S, QStringLiteral("s"));
+    spin(300);
+    check("S closes it and stops its stream", !screens->isDual() && !w.secondController()->currentStream() && !w.secondContainer()->isVisible());
+    check("the left screen plays on, full size", w.controller()->hasStarted() && w.videoContainer()->geometry() == screens->rect() && w.watchInfo()->isVisible());
+    shot("4_closed");
+    check("a drop on the right half opens multi-screen", drop(rowId(2), QPoint(screens->width() - 40, 60)) && screens->isDual() && idOf(w.secondController()) == rowId(2));
+    check("it plays when opened again", waitFor([&] { return w.secondController()->hasStarted(); }, 15000));
+    w.resize(900, 580);
+    spin(400);
+    const QRect sa = screens->slotRect(0), sb = screens->slotRect(1);
+    check("the smallest window still fits both", screens->rect().contains(sa) && screens->rect().contains(sb) && sa.right() < sb.left());
+    shot("5_small");
+
+    w.close();
+    check("the window closes with two players", !w.isVisible());
+    printf("%s\n", g_failed ? "FAILED" : "ALL OK");
+    fflush(nullptr);
+    TerminateProcess(GetCurrentProcess(), g_failed ? 1 : 0);
+    return 0;
+}
+
 }  // namespace
 
 int benchScroll(int argc, char **argv)
@@ -1597,7 +1723,7 @@ int benchScroll(int argc, char **argv)
         return checks();
     if (mode == "snap")
         return snapChecks();
-    if ((mode == "scroll" || mode == "scrollapp" || mode == "soakapp" || mode == "osdapp") && argc >= 3) {
+    if ((mode == "scroll" || mode == "scrollapp" || mode == "soakapp" || mode == "osdapp" || mode == "multiapp") && argc >= 3) {
         QString error;
         const QString dll = qEnvironmentVariable("IPTV_LIBMPV", QCoreApplication::applicationDirPath() + QStringLiteral("/../deps/libmpv/libmpv-2.dll"));
         if (!loadMpvApi(dll, &error)) {
@@ -1606,6 +1732,8 @@ int benchScroll(int argc, char **argv)
         }
         if (mode == "soakapp")
             return soakApp(argc, argv);
+        if (mode == "multiapp")
+            return multiApp(argc, argv);
         if (mode == "osdapp")
             return osdApp(argc, argv);
         return mode == "scrollapp" ? scrollApp(argc, argv) : scrollBench(argc, argv);

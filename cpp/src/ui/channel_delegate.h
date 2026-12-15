@@ -47,6 +47,7 @@ public:
         std::function<QPixmap(int row)> logoAt;  // logos aren't stored on the items, so evicting one from its cache really frees it
         std::function<bool(qint64 id)> isFav;
         std::function<void(const Stream &stream)> toggleFav;
+        std::function<qint64()> secondId;  // the second screen's channel, also marked as playing; may be left out
     };
 
     explicit ChannelDelegate(Hooks hooks, QObject *parent = nullptr);
@@ -83,6 +84,8 @@ private:
     QPixmap placeholder(const QString &name, double dpr, const QFont &font) const;
     QPixmap roundLogo(const QPixmap &logo, double dpr) const;
     static double text(QPainter *painter, const QRectF &rect, const QString &value, const QFont &font, const QString &color);
+
+    bool isPlaying(qint64 id) const { return id == m_hooks.playingId() || (m_hooks.secondId && id == m_hooks.secondId()); }
 
     Hooks m_hooks;
     mutable std::optional<Fonts> m_fonts;

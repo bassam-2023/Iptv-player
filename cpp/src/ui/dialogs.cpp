@@ -242,6 +242,7 @@ HotkeysDialog::HotkeysDialog(QWidget *parent) : CardDialog(parent, QStringLitera
         {QStringLiteral("F"), QStringLiteral("Fullscreen on / off")},
         {QStringLiteral("P"), QStringLiteral("Picture-in-Picture on / off")},
         {QStringLiteral("M"), QStringLiteral("Mute")},
+        {QStringLiteral("S"), QStringLiteral("Multi-screen: two channels side by side")},
         {QStringLiteral("↑ / ↓"), QStringLiteral("Previous / next channel")},
         {QStringLiteral("+ / −"), QStringLiteral("Volume up / down by 5")},
         {QStringLiteral("Esc"), QStringLiteral("Leave fullscreen, then PiP, then the channel list")},
